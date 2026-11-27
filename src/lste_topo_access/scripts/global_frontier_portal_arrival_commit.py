@@ -4,6 +4,7 @@
 import rospy
 
 from global_frontier_room_scope import best_branch_for_portal, build_branch_scope
+from global_frontier_executive_arbiter import reconcile_dfs_with_physical_place
 
 
 def resolve_portal_dfs_entry(dfs, arrival_source_place_id,
@@ -454,6 +455,7 @@ class GlobalFrontierPortalArrivalCommitMixin:
             parent_place_id = 0
         if parent_place_id > 0:
             self._promote_next_semantic_portal(parent_place_id, now)
+        reconcile_dfs_with_physical_place(self, now)
 
     def _promote_next_semantic_portal(self, parent_place_id, now):
         """Reactivate the next deferred semantic doorway after a room closes.

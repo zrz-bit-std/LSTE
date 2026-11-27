@@ -1031,6 +1031,71 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
             record, now, reason="global_starvation_recovery",
         )
 
+
+    def _fallback_tier1_deferred_portals(self, now=None):
+        """Tier 1 fallback: surface policy-skipped portals when Tier 0 is empty."""
+        if bool(getattr(self, "target_region_claim_active", False)):
+            return False
+        place_id = getattr(self, "current_physical_place_id", None)
+        try:
+            place_id = int(place_id)
+        except (TypeError, ValueError):
+            return False
+        if place_id <= 0 or self._place_has_pending_durable_work(place_id):
+            return False
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        snapshot = getattr(ledger, "snapshot", None)
+        if not callable(snapshot):
+            return False
+        candidates = []
+        for record in snapshot() or ():
+            if not isinstance(record, dict):
+                continue
+            try:
+                if int(record.get("source_place_id", -1)) != place_id:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            if not record.get("exploration_suppressed"):
+                continue
+            if record.get("policy_skip_reason") != "negative_room_turn":
+                continue
+            if str(record.get("state", "")).strip().lower() not in ("certified", "selected"):
+                continue
+            try:
+                if int(record.get("crossing_count", 0) or 0) > 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            try:
+                if int(record.get("policy_restore_count", 0) or 0) >= 1:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            dest = record.get("destination_place_id")
+            if dest is not None:
+                try:
+                    if self._place_region_is_covered(int(dest)):
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            candidates.append(record)
+        if not candidates:
+            return False
+        chosen = min(candidates, key=self._retired_portal_restore_rank)
+        if self._restore_portal_entry_record(chosen, now):
+            publish = getattr(self, "publish_status", None)
+            if callable(publish):
+                publish(
+                    "portal_selection_tier_fallback",
+                    tier=1,
+                    place_id=place_id,
+                    portal_id=int(chosen.get("id", 0)),
+                    reason="tier0_empty_relax_heading_semantic",
+                )
+            return True
+        return False
+
     def _portal_room_score_ranking(self, source_place_id):
         """Return the two highest certified room scores of one source Place."""
         ledger = getattr(self, "portal_hypothesis_ledger", None)
@@ -1860,6 +1925,8 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                         ],
                         action_class=portal_best_class,
                     )
+        if portal_best is None:
+            self._fallback_tier1_deferred_portals(now=request.now)
         self.last_portal_hard_rejected = max(
             0,
             int(self.last_portal_candidates_seen)

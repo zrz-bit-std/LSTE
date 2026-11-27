@@ -59,7 +59,8 @@ class PlaceDfsTraversal:
                                    invalid_budget=30., return_budget=60.,
                                    route_id=0, dispatch_wait_budget=60.,
                                    gate_distance=None,
-                                   budget_start_distance=2.0):
+                                   budget_start_distance=2.0,
+                                   valid_sustain_seconds=5.0):
         """Bound invalid-map waits; retreat preserves all unfinished obligations."""
         place_id=int(place_id)
         if len(self.stack)<2 or self.stack[-1]!=place_id:
@@ -119,14 +120,35 @@ class PlaceDfsTraversal:
             return None
         if node['state']!='exploring':
             return None
+        now_f=float(now)
+        last_at=node.get('projection_invalid_last_at')
+        node['projection_invalid_last_at']=now_f
+        acc=float(node.get('projection_invalid_accumulated',0.0) or 0.0)
         if valid:
-            node.pop('projection_invalid_since',None)
+            moved=False
+            anchor=node.get('projection_invalid_anchor_xy')
+            if pose_xy is not None and anchor is not None:
+                if (pose_xy[0]-anchor[0])**2+(pose_xy[1]-anchor[1])**2>=.1**2:
+                    moved=True
+            valid_since=node.get('projection_valid_since')
+            if valid_since is None:
+                node['projection_valid_since']=now_f
+            if moved or (now_f-float(node['projection_valid_since']))>=float(valid_sustain_seconds):
+                node.pop('projection_invalid_since',None)
+                node['projection_invalid_accumulated']=0.0
+                node.pop('projection_invalid_anchor_xy',None)
             return None
-        since=node.setdefault('projection_invalid_since',float(now))
-        if float(now)-since<float(invalid_budget):
+        node.pop('projection_valid_since',None)
+        node.setdefault('projection_invalid_since',now_f)
+        if pose_xy is not None and node.get('projection_invalid_anchor_xy') is None:
+            node['projection_invalid_anchor_xy']=list(pose_xy)
+        if last_at is not None:
+            acc+=max(0.0,now_f-float(last_at))
+        node['projection_invalid_accumulated']=acc
+        if acc<float(invalid_budget):
             return None
         node.update(state='recovery_returning',failure_reason='place_projection_invalid_budget_exhausted',
-                    recovery_progress_at=float(now),recovery_progress_xy=None if pose_xy is None else list(pose_xy))
+                    recovery_progress_at=now_f,recovery_progress_xy=None if pose_xy is None else list(pose_xy))
         return 'started'
 
     def ready_to_return(self, place_id, unresolved_work=(), pending_portals=(),

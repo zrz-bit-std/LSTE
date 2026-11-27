@@ -82,6 +82,7 @@ def choose_graph_action(
     portal_branch_priority=False,
     portal_destination_unobserved=False,
     target_work_pending=False,
+    fallback_tier=0,
 ):
     """Classify one candidate using durable graph facts.
 
@@ -174,6 +175,7 @@ def choose_graph_action(
             and not (
                 portal_branch_priority and portal_destination_unobserved
             )
+            and int(fallback_tier or 0) < 2
         ):
             return GraphAction(
                 ACTION_HOLD,
@@ -220,6 +222,14 @@ def choose_graph_action(
         )
 
     if source_place_state in (PLACE_DORMANT, PLACE_READY_TO_EXIT):
+        if int(fallback_tier or 0) >= 3 and portal_certified:
+            return GraphAction(
+                ACTION_PORTAL_CROSSING,
+                "tier3_covered_transit_fallback",
+                source_place_id=source_place_id,
+                work_item_id=work_item_id,
+                place_hops=hops,
+            )
         return GraphAction(
             ACTION_HOLD,
             "covered_place_is_transit_only",

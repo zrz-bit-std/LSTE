@@ -421,6 +421,9 @@ class GlobalFrontierPlanningRuntimeMixin:
         message, robot_map, robot_yaw_map, now = pose
         if self.active_route_planning_is_deferred(robot_map, now):
             return
+        precheck = getattr(self, "executive_tick_precheck", None)
+        if callable(precheck):
+            precheck(robot_map, now, time.monotonic())
         self.last_planning_wall = now
         snapshot_started = time.monotonic()
         snapshot = self.build_frontier_planning_snapshot(
