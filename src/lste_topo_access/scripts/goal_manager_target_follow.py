@@ -62,6 +62,20 @@ class GoalManagerTargetFollowMixin:
         gate = getattr(self, "target_observation_gate", None)
         if gate is None or gate.loss_certified(getattr(self, "target_track_id", "")):
             return None
+        if getattr(self, "target_reinspection_pending", False):
+            # A reinspection replan is already in flight or ready; do not
+            # cancel and re-issue it on every 5 Hz tick.
+            fresh = self.fresh_global_frontier_goal(now)
+            if fresh is not None:
+                self.goal_source = "global_slam_frontier"
+                return fresh
+            if (
+                getattr(self, "last_goal_source", "") == "global_slam_frontier"
+                and getattr(self, "teb_terminal_goal", None) is None
+                and getattr(self, "last_goal", None) is not None
+            ):
+                return self.goal_from_frontiers_prior()
+            return None
         self.target_reinspection_pending = True
         self.target_execution_state = "TARGET_REINSPECTION"
         self.set_navigation_hold(False, "target_viewpoint_insufficient")

@@ -68,7 +68,8 @@ class GoalManagerInputCallbacksMixin:
                 now + self.context_state_hold_time,
             )
         elif (
-            not target_recent
+            new_base != CATCH_TARGET_MODE
+            and not target_recent
             and now < self.ctx_state_hold_until
             and self.base_mode == CATCH_CTX_MODE
         ):

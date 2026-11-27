@@ -630,9 +630,13 @@ class GPBranchFrontierMixin:
             return []
         if task.all_finished():
             return []
-        get_param = getattr(
-            rospy, "get_param", lambda _name, default=None: default,
-        )
+        def get_param(name, default=None):
+            try:
+                return getattr(
+                    rospy, "get_param", lambda _name, _d=None: _d,
+                )(name, default)
+            except Exception:
+                return default
         timeout = float(get_param(
             "/lste_global_frontier/portal_observation_start_timeout", 30.0))
         expired = task.expire_unstartable(now, timeout)
@@ -786,11 +790,18 @@ class GPBranchFrontierMixin:
         # Aim one tolerance plus a margin beyond the robot radius so the
         # controller cannot stop while the base still straddles the gate.
         # Keep evidence tied to actual full-body clearance.
-        get_param = getattr(
-            rospy, "get_param", lambda _name, default=None: default,
-        )
-        body_radius = float(get_param(
-            "/move_base/global_costmap/robot_radius", 0.30))
+        def get_param(name, default=None):
+            try:
+                return getattr(
+                    rospy, "get_param", lambda _name, _d=None: _d,
+                )(name, default)
+            except Exception:
+                return default
+        try:
+            body_radius = float(get_param(
+                "/move_base/global_costmap/robot_radius", 0.30))
+        except Exception:
+            body_radius = 0.30
         terminal_radius = float(getattr(
             self, "endpoint_terminal_wait_radius", 0.45))
         # Do not begin the observation turn at the bare body-clearance
@@ -899,8 +910,11 @@ class GPBranchFrontierMixin:
         # A junction whose branches can never be entered must not hold the
         # ordinary route retired forever.  Bound the "watching" wait, fail the
         # unstartable branches, and let the graph dispatch again.
-        observation_timeout = float(get_param(
-            "/lste_global_frontier/portal_observation_start_timeout", 30.0))
+        try:
+            observation_timeout = float(get_param(
+                "/lste_global_frontier/portal_observation_start_timeout", 30.0))
+        except Exception:
+            observation_timeout = 30.0
         expired_branches = task.expire_unstartable(now, observation_timeout)
         if expired_branches:
             for expired_id in expired_branches:
@@ -1731,6 +1745,7 @@ class GPBranchFrontierMixin:
                             cell = int(reachable[nearest_inside, 0]), int(reachable[nearest_inside, 1])
                             fallback_goal = points[nearest_inside]
                             auth.entry_approach_goal_odom = None
+                            auth.last_completed_entry_approach_odom = None
                 if fallback_goal is None and gate_map is not None and destination_map is not None:
                     pose = getattr(self, "pose_odom", None)
                     current = (goal_map if pose is None else self.transform_xy(
@@ -1762,14 +1777,42 @@ class GPBranchFrontierMixin:
                                 anchor_goal, gate_map, destination_map, 0.25,
                             )
                         goal_odom_locked = self.transform_xy("odom", frame, *fallback_goal)
-                        if goal_odom_locked is not None:
-                            auth.entry_approach_goal_odom = tuple(float(v) for v in goal_odom_locked)
-                        self.active_portal_authentication_entry_approach = True
-                        self.publish_status(
-                            "portal_authentication_entry_approach_selected",
-                            node_id=int(auth.node_id), branch_id=int(auth.branch_id),
-                            goal=[round(float(v), 3) for v in fallback_goal],
+                        previous_approach = getattr(auth, "last_completed_entry_approach_odom", None)
+                        repeat_radius = max(
+                            float(getattr(self, "endpoint_terminal_wait_radius", 0.45) or 0.45),
+                            0.55,
                         )
+                        repeated_approach = False
+                        if previous_approach is not None:
+                            compare_odom = goal_odom_locked
+                            if compare_odom is not None:
+                                repeated_approach = (
+                                    math.hypot(
+                                        float(compare_odom[0]) - float(previous_approach[0]),
+                                        float(compare_odom[1]) - float(previous_approach[1]),
+                                    ) <= repeat_radius
+                                )
+                            if (not repeated_approach and pose is not None
+                                    and compare_odom is not None):
+                                repeated_approach = (
+                                    math.hypot(
+                                        float(compare_odom[0]) - float(pose.x),
+                                        float(compare_odom[1]) - float(pose.y),
+                                    ) <= repeat_radius
+                                )
+                        if repeated_approach:
+                            fallback_goal = None
+                            auth.entry_approach_goal_odom = None
+                            self.active_portal_authentication_entry_approach = False
+                        else:
+                            if goal_odom_locked is not None:
+                                auth.entry_approach_goal_odom = tuple(float(v) for v in goal_odom_locked)
+                            self.active_portal_authentication_entry_approach = True
+                            self.publish_status(
+                                "portal_authentication_entry_approach_selected",
+                                node_id=int(auth.node_id), branch_id=int(auth.branch_id),
+                                goal=[round(float(v), 3) for v in fallback_goal],
+                            )
                 if fallback_goal is None:
                     stamp = getattr(message.header, "stamp", None)
                     auth._event("doorway_interior_plan_unavailable",

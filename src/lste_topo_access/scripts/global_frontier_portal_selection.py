@@ -35,6 +35,14 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         """
         ledger = getattr(self, "portal_hypothesis_ledger", None)
         source_place_id = getattr(self, "current_physical_place_id", None)
+        if source_place_id is None:
+            bound_places = getattr(self, "_bound_portal_source_places", None)
+            hid = getattr(source, "hypothesis_id", None)
+            if isinstance(bound_places, dict) and hid is not None:
+                try:
+                    source_place_id = bound_places.get(int(hid))
+                except (TypeError, ValueError):
+                    source_place_id = None
         if ledger is None or source_place_id is None:
             return None
         map_to_physical = request.map_to_physical_xy
@@ -189,6 +197,17 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 and int(hypothesis.get("id", -1))
                 in (getattr(self, "_bound_portal_source_ids", None) or ())
             )
+            if not valid_source and allow_bound_portal_reuse:
+                bound_places = getattr(self, "_bound_portal_source_places", None)
+                if isinstance(bound_places, dict):
+                    try:
+                        bound_source = bound_places.get(int(hypothesis.get("id", -1)))
+                        valid_source = (
+                            bound_source is not None
+                            and int(hypothesis["source_place_id"]) == int(bound_source)
+                        )
+                    except (KeyError, TypeError, ValueError):
+                        valid_source = False
             if (
                 not valid_source
                 or (
@@ -753,7 +772,9 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
             portal_id = 0
         return distance, -score, portal_id
 
-    def _restore_portal_entry_record(self, record, now=None):
+    def _restore_portal_entry_record(
+        self, record, now=None, reason="exhausted_after_decoy_completion",
+    ):
         """Clear a policy retirement and recreate its durable entry WorkItem."""
         ledger = getattr(self, "portal_hypothesis_ledger", None)
         getter = getattr(ledger, "get", None)
@@ -808,7 +829,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         live["navigation_deferred_reason"] = ""
         live["navigation_deferred_until_epoch"] = None
         live["policy_restored_ros"] = now
-        live["policy_restore_reason"] = "exhausted_after_decoy_completion"
+        live["policy_restore_reason"] = str(reason)
         try:
             live["policy_restore_count"] = int(
                 live.get("policy_restore_count", 0) or 0) + 1
@@ -828,7 +849,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 gate=[round(gate_xy[0], 3), round(gate_xy[1], 3)],
                 work_item_id=int(entry_id),
                 restore_count=int(live["policy_restore_count"]),
-                reason="exhausted_after_decoy_completion",
+                reason=str(reason),
             )
         return True
 
@@ -897,6 +918,118 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
             return False
         record = min(candidates, key=self._retired_portal_restore_rank)
         return self._restore_portal_entry_record(record, now)
+
+    def _any_place_has_pending_durable_work(self):
+        """Return whether any Place in the durable graph still has open work."""
+        work = getattr(self, "place_work_items", None)
+        snapshot = getattr(work, "snapshot", None)
+        if not callable(snapshot):
+            return False
+        for item in snapshot() or ():
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("state", "")).strip().lower() != "unresolved":
+                continue
+            if str(item.get("kind", "")).strip().lower() == "portal_exit":
+                if str(item.get("exit_state", "")).strip().lower() in ("ready", "returning"):
+                    return True
+                continue
+            return True
+        return False
+
+    def _any_place_has_actionable_uncrossed_portal(self):
+        """Return whether any Place still owns an unsuppressed uncrossed doorway."""
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        snapshot = getattr(ledger, "snapshot", None)
+        if not callable(snapshot):
+            return False
+        for record in snapshot() or ():
+            if not isinstance(record, dict):
+                continue
+            if record.get("exploration_suppressed"):
+                continue
+            if str(record.get("state", "")).strip().lower() not in ("certified", "selected"):
+                continue
+            try:
+                if int(record.get("crossing_count", 0) or 0) > 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            destination = record.get("destination_place_id")
+            if destination is None:
+                return True
+            try:
+                destination = int(destination)
+            except (TypeError, ValueError):
+                continue
+            if not self._place_region_is_covered(destination):
+                return True
+        return False
+
+    def _restore_suppressed_portal_on_global_starvation(self, now=None):
+        """Single-shot cross-Place restore when global starvation leaves no route.
+
+        Smooth-DFS normally suppresses residual portals on covered-Place return
+        to prevent Place-to-Place ping-pong (42c9c50).  If the entire map later
+        exhausts all open work and triggers ``frontier_successor_starvation``,
+        restore at most one uncrossed policy-suppressed doorway (strictly once
+        per portal via ``policy_restore_count < 1``) so a cut-edge doorway to
+        unexplored space can be retried without re-enabling infinite ping-pong.
+        """
+        if bool(getattr(self, "target_region_claim_active", False)):
+            return False
+        if self._any_place_has_pending_durable_work():
+            return False
+        if self._any_place_has_actionable_uncrossed_portal():
+            return False
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        snapshot = getattr(ledger, "snapshot", None)
+        if not callable(snapshot):
+            return False
+        candidates = []
+        for record in snapshot() or ():
+            if not isinstance(record, dict):
+                continue
+            if not record.get("exploration_suppressed"):
+                continue
+            if record.get("self_loop"):
+                continue
+            skip_reason = str(record.get("policy_skip_reason", "") or "").strip()
+            if skip_reason not in ("negative_room_turn", "covered_place_exit_priority"):
+                continue
+            if str(record.get("state", "")).strip().lower() not in ("certified", "selected"):
+                continue
+            try:
+                if int(record.get("crossing_count", 0) or 0) > 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            try:
+                if int(record.get("policy_restore_count", 0) or 0) >= 1:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            destination = record.get("destination_place_id")
+            if destination is not None:
+                try:
+                    destination_id = int(destination)
+                except (TypeError, ValueError):
+                    continue
+                if self._place_region_is_covered(destination_id):
+                    continue
+            if (
+                skip_reason == "negative_room_turn"
+                and record.get("retired_by_place_id") is not None
+                and not self._retirement_justification_is_spent(record)
+            ):
+                continue
+            candidates.append(record)
+        if not candidates:
+            return False
+        record = min(candidates, key=self._retired_portal_restore_rank)
+        return self._restore_portal_entry_record(
+            record, now, reason="global_starvation_recovery",
+        )
 
     def _portal_room_score_ranking(self, source_place_id):
         """Return the two highest certified room scores of one source Place."""

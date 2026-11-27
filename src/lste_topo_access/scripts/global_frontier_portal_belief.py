@@ -621,7 +621,17 @@ class PortalHypothesisLedger:
         """
         adjacency = {}
         for record in self._records.values():
-            if str(record.get("state", "")).strip().lower() != "crossed":
+            state = str(record.get("state", "")).strip().lower()
+            commit_state = str(record.get("commit_state", "")).strip().lower()
+            try:
+                crossing_count = int(record.get("crossing_count", 0) or 0)
+            except (TypeError, ValueError):
+                crossing_count = 0
+            if state == "failed" or (
+                state != "crossed"
+                and commit_state != "committed"
+                and crossing_count <= 0
+            ):
                 # A bound destination is not enough to make an edge physical.
                 # The graph may only use a doorway after its crossing evidence
                 # has committed; certification/selection remain hypotheses.

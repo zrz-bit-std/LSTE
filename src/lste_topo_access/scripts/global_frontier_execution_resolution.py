@@ -2,6 +2,10 @@
 
 import rospy
 
+from global_frontier_terminal_recording import (
+    resolve_portal_authentication_entering_terminal,
+)
+
 
 PORTAL_AUTH_RETRY_MIN_SECONDS = 8.0
 PORTAL_AUTH_RETRY_MAX_SECONDS = 12.0
@@ -127,6 +131,8 @@ class GlobalFrontierExecutionResolutionMixin:
         distance, route_distance, active_component,
     ):
         """Release an ordinary endpoint once the current lidar view resolved it."""
+        if str(getattr(self, "active_portal_authentication_phase", "") or ""):
+            return False
         if (
             distance >= self.dead_end_check_distance
             or not self.active_endpoint_observed_from_map(
@@ -328,24 +334,9 @@ class GlobalFrontierExecutionResolutionMixin:
                         stage_complete = True
                     elif auth_phase == "entering":
                         if auth.state == "entering":
-                            auth.update_entry(pose_xy)
-                            if auth.state == "inside":
-                                auth.entry_approach_goal_odom = None
-                                self.active_portal_authentication_entry_approach = False
-                            if auth.state != "inside":
-                                if getattr(self, "active_portal_authentication_entry_approach", False):
-                                    self.active_portal_authentication_entry_approach = False
-                                    auth.entry_approach_goal_odom = None
-                                    self.publish_status(
-                                        "portal_authentication_entry_approach_terminal",
-                                        node_id=int(auth.node_id), branch_id=int(auth.branch_id),
-                                        pose=None if pose_xy is None else list(pose_xy),
-                                    )
-                                else:
-                                    auth.request_failure_return(
-                                        "entry_terminal_before_fully_inside",
-                                        pose_xy=pose_xy,
-                                    )
+                            resolve_portal_authentication_entering_terminal(
+                                self, auth, pose_xy,
+                            )
                         # After full entry, wait for a fresh SLAM frontier scan
                         # before releasing the goal or accepting the branch.
                         stage_complete = auth.state in ("turning", "returning", "failed")

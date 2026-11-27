@@ -436,6 +436,11 @@ class GlobalFrontierCandidatePortalMixin:
                 ("hypothesis", int(record["id"])), source,
             )
             self._bound_portal_source_ids.add(int(record["id"]))
+            bound_places = getattr(self, "_bound_portal_source_places", None)
+            if not isinstance(bound_places, dict):
+                bound_places = {}
+                self._bound_portal_source_places = bound_places
+            bound_places[int(record["id"])] = int(source_place_id)
             setattr(
                 self,
                 reused_attr,
@@ -1070,6 +1075,7 @@ class GlobalFrontierCandidatePortalMixin:
         # record is classified as "not graph-preferred" and dropped even
         # though it is the only remaining executable exit.
         self._bound_portal_source_ids = set()
+        self._bound_portal_source_places = {}
         # A graph-selected identity must be added even when the transient
         # snapshot already exposed other doorway candidates.  Otherwise the
         # normal selector can observe only the wrong edges and the graph lease

@@ -1,12 +1,60 @@
 """Place-memory facts committed after a verified route terminal."""
 
 
+def resolve_portal_authentication_entering_terminal(owner, auth, pose_xy):
+    """Advance doorway entry on terminal or record a completed entry approach."""
+    if auth is None or getattr(auth, "state", None) != "entering":
+        return
+    auth.update_entry(pose_xy)
+    if auth.state == "inside":
+        auth.entry_approach_goal_odom = None
+        auth.last_completed_entry_approach_odom = None
+        owner.active_portal_authentication_entry_approach = False
+        return
+    if getattr(owner, "active_portal_authentication_entry_approach", False):
+        completed_approach = (
+            getattr(auth, "entry_approach_goal_odom", None)
+            or pose_xy
+        )
+        if completed_approach is not None:
+            try:
+                auth.last_completed_entry_approach_odom = (
+                    float(completed_approach[0]),
+                    float(completed_approach[1]),
+                )
+            except (IndexError, TypeError, ValueError):
+                pass
+        owner.active_portal_authentication_entry_approach = False
+        auth.entry_approach_goal_odom = None
+        publish = getattr(owner, "publish_status", None)
+        if callable(publish):
+            publish(
+                "portal_authentication_entry_approach_terminal",
+                node_id=int(auth.node_id),
+                branch_id=int(auth.branch_id),
+                pose=None if pose_xy is None else list(pose_xy),
+            )
+    else:
+        auth.request_failure_return(
+            "entry_terminal_before_fully_inside",
+            pose_xy=pose_xy,
+        )
+
+
 class GlobalFrontierTerminalRecordingMixin:
     """Record the terminal outcome without choosing its successor route."""
 
     def record_execution_terminal(self, completed):
         """Record observation and place-crossing facts for a verified terminal."""
         self.active_terminal_received = True
+        auth_phase = str(getattr(
+            self, "active_portal_authentication_phase", "") or ""
+        )
+        if auth_phase == "entering":
+            auth = getattr(self, "active_portal_authentication", lambda: None)()
+            pose = getattr(self, "pose_odom", None)
+            pose_xy = None if pose is None else (float(pose.x), float(pose.y))
+            resolve_portal_authentication_entering_terminal(self, auth, pose_xy)
         portal_gate_xy = getattr(self, "active_portal_gate_xy", None)
         place_hops = getattr(self, "active_place_hops", None)
         crosses_place_boundary = False
@@ -111,8 +159,12 @@ class GlobalFrontierTerminalRecordingMixin:
                     ],
                     source_region_id=self.local_egress_place_lease.source_region_id,
                 )
-        if completed is not None and self.active_route_kind not in (
-            "portal_transition", "local_egress",
+        if (
+            completed is not None
+            and not auth_phase
+            and self.active_route_kind not in (
+                "portal_transition", "local_egress",
+            )
         ):
             self.close_stagnant_place_after_terminal(completed)
             physical_xy = (

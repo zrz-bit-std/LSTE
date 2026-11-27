@@ -102,6 +102,9 @@ class DoorwayAuthentication:
     # Stamped by the frontier when the robot reaches the inside point; the
     # room-view dwell is measured from here.
     inside_since: float = None
+    # Records the last completed doorway entry-approach goal so an unreachable
+    # interior cannot re-dispatch the exact same approach waypoint forever.
+    last_completed_entry_approach_odom: tuple = None
 
     def __post_init__(self):
         self.branch_id = int(self.branch_id)
@@ -200,6 +203,8 @@ class DoorwayAuthentication:
         self._progress_pose = None
         self._progress_at = 0.0
         self.inside_since = None
+        self.entry_approach_goal_odom = None
+        self.last_completed_entry_approach_odom = None
         self._action_phase = None
         self._phase_action_running = False
         self._phase_handoff_since = None

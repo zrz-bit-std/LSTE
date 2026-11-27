@@ -57,7 +57,13 @@ class GlobalFrontierPortalEgressMixin:
     """Build a reverse portal route from durable Place entry evidence."""
 
     def _destination_side_route_cell(
-        self, message, route_steps, projection, goal_xy, minimum_depth,
+        self,
+        message,
+        route_steps,
+        projection,
+        goal_xy,
+        minimum_depth,
+        costmap_validation=None,
     ):
         """Choose a reachable cell that satisfies the directed gate depth."""
         if route_steps is None or not hasattr(route_steps, "shape"):
@@ -94,8 +100,21 @@ class GlobalFrontierPortalEgressMixin:
         # np.lexsort uses the last key as primary, matching min((distance,
         # steps, row, col)) exactly.
         order = np.lexsort((cols, rows, path_steps, distances))
-        index = int(order[0])
-        return int(rows[index]), int(cols[index])
+        validator = (
+            getattr(self, "candidate_costmap_distance", None)
+            if costmap_validation is not None
+            else None
+        )
+        if not callable(validator):
+            index = int(order[0])
+            return int(rows[index]), int(cols[index])
+        for index in order[:512]:
+            row = int(rows[int(index)])
+            col = int(cols[int(index)])
+            cx, cy = self.cell_xy(message, row, col)
+            if validator(costmap_validation, cx, cy) is not None:
+                return row, col
+        return None
 
     def select_durable_portal_crossing(self, snapshot):
         """Compile a graph-selected forward Portal into a direct route.
@@ -581,6 +600,42 @@ class GlobalFrontierPortalEgressMixin:
         except (TypeError, ValueError):
             return False
 
+    def _destination_place_projection_exhausted(self, destination_region):
+        """Return whether destination Place already exhausted projection recovery."""
+        if not isinstance(destination_region, dict):
+            return False
+        dfs = getattr(self, "place_dfs", None)
+        nodes = getattr(dfs, "nodes", None)
+        if not isinstance(nodes, dict):
+            return False
+        try:
+            dest_id = int(destination_region.get("id"))
+        except (TypeError, ValueError):
+            return False
+        node = nodes.get(dest_id)
+        if not isinstance(node, dict):
+            return False
+        if (
+            str(node.get("failure_reason", "")).strip()
+            != "place_projection_invalid_budget_exhausted"
+        ):
+            return False
+        if str(node.get("state", "")).strip().lower() not in (
+            "suspended",
+            "recovery_returning",
+            "recovery_blocked",
+            "failed",
+        ):
+            return False
+        for child_id in node.get("children") or ():
+            child = nodes.get(child_id)
+            if (
+                isinstance(child, dict)
+                and str(child.get("state", "")).strip().lower() == "exploring"
+            ):
+                return False
+        return True
+
     def _covered_portal_transit_is_allowed(self, source_region, destination_region):
         """Permit covered transit only when the durable graph has progress."""
         ledger = getattr(self, "portal_hypothesis_ledger", None)
@@ -612,7 +667,15 @@ class GlobalFrontierPortalEgressMixin:
             return None
         return result if all(math.isfinite(item) for item in result) else None
 
-    def _durable_egress_endpoint(self, message, route_steps, gate_xy, inside_xy, minimum_depth=None):
+    def _durable_egress_endpoint(
+        self,
+        message,
+        route_steps,
+        gate_xy,
+        inside_xy,
+        minimum_depth=None,
+        costmap_validation=None,
+    ):
         """Sample a free destination-side cell beyond a remembered gate."""
         vector_x = float(gate_xy[0]) - float(inside_xy[0])
         vector_y = float(gate_xy[1]) - float(inside_xy[1])
@@ -624,6 +687,7 @@ class GlobalFrontierPortalEgressMixin:
             (portal_crossing_depth(getattr(self, "clearance", 0.0))
              if minimum_depth is None else float(minimum_depth))
             + float(getattr(self, "teb_xy_goal_tolerance", 0.35))
+            + 0.15
             + 0.5 * resolution
         )
         target = (
@@ -641,11 +705,26 @@ class GlobalFrontierPortalEgressMixin:
         goal = self.cell_xy(message, row, col)
         projection = DurablePortalProjection(1, 1, tuple(gate_xy), target)
         actual_depth = signed_distance(goal, projection)
-        if actual_depth is None or actual_depth + 1e-9 < depth:
-            # Nearest-free snapping can land back in the throat. Search the
-            # reachable grid with the same destination half-plane contract.
+        validator = (
+            getattr(self, "candidate_costmap_distance", None)
+            if costmap_validation is not None
+            else None
+        )
+        needs_costmap_resnap = (
+            callable(validator)
+            and validator(costmap_validation, goal[0], goal[1]) is None
+        )
+        if actual_depth is None or actual_depth + 1e-9 < depth or needs_costmap_resnap:
+            # Nearest-free snapping can land back in the throat or too close
+            # to a lethal costmap cell. Search the reachable destination
+            # half-plane for the closest costmap-valid cell.
             cell = self._destination_side_route_cell(
-                message, route_steps, projection, target, depth,
+                message,
+                route_steps,
+                projection,
+                target,
+                depth,
+                costmap_validation=costmap_validation,
             )
             if cell is None:
                 return None
@@ -971,6 +1050,7 @@ class GlobalFrontierPortalEgressMixin:
                 inside_xy,
                 minimum_depth=portal_crossing_depth(getattr(self, "clearance", 0.0),
                     getattr(getattr(self, "portal_hypothesis_ledger", None), "get", lambda _id: None)(entry_portal_id)),
+                costmap_validation=snapshot.route_graph.validation,
             )
             if endpoint is None:
                 last_unavailable_reason = "destination_side_not_reachable"
@@ -1010,6 +1090,16 @@ class GlobalFrontierPortalEgressMixin:
                 last_unavailable_fields = {}
                 continue
             destination_region = reverse_exit[0]
+            if (
+                self._destination_place_projection_exhausted(destination_region)
+                and not self._egress_is_dfs_parent_return(destination_region)
+                and not self._egress_is_owned_portal_exit(place_id, entry_portal_id)
+            ):
+                last_unavailable_reason = "destination_place_projection_exhausted"
+                last_unavailable_fields = {
+                    "destination_place_id": int(destination_region["id"]),
+                }
+                continue
             if not (
                 self._egress_is_dfs_parent_return(destination_region)
                 or self._covered_portal_transit_is_allowed(

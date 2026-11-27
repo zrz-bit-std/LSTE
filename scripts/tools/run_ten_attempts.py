@@ -48,6 +48,47 @@ def locked_state(records):
     return None
 
 
+def detect_sim_clock_freeze(latest, pose_latest, now_wall, stall_seconds):
+    """Return True when both metrics and pose streams froze (e.g. gzserver /clock hang)."""
+    walls = []
+    if isinstance(latest, dict) and latest.get("_wall") is not None:
+        try:
+            walls.append(float(latest["_wall"]))
+        except (TypeError, ValueError):
+            pass
+    if isinstance(pose_latest, dict) and pose_latest.get("wall") is not None:
+        try:
+            walls.append(float(pose_latest["wall"]))
+        except (TypeError, ValueError):
+            pass
+    if not walls:
+        return False
+    stale_threshold = max(60.0, 0.5 * float(stall_seconds or 300.0))
+    return (float(now_wall) - max(walls)) >= stale_threshold
+
+
+def apply_locked_observation(result, event, source=None, stop_on_locked=False):
+    """Record perception LOCKED without prematurely ending the attempt by default."""
+    if event is None:
+        return False
+    result.setdefault("locked_event", event)
+    if source is not None:
+        result.setdefault("locked_source", source)
+    result["locked_seen"] = True
+    if stop_on_locked and result.get("status") != "success":
+        update = {
+            "status": "success",
+            "reason": "target_locked",
+            "completion_event": event,
+            "locked_event": event,
+        }
+        if source is not None:
+            update["locked_source"] = source
+        result.update(update)
+        return True
+    return False
+
+
 def total_limit_exceeded(elapsed, limit):
     """Return whether the per-attempt wall limit expired.
 
@@ -263,16 +304,18 @@ def run_attempt(campaign, number, args, config):
                              pose_record.get("theta", 0.0)],
                             observed,
                         )
+                stop_on_locked = bool(getattr(args, "stop_on_locked", False))
                 state_record = read_latest_json_line(state_path, "state")
                 if (
                     state_record is not None
                     and int(state_record.get("state", -1)) == 2
-                    and result["status"] != "success"
                 ):
-                    result.update(status="success", reason="target_locked",
-                                  completion_event=state_record,
-                                  locked_event=state_record,
-                                  locked_source="state_recorder")
+                    apply_locked_observation(
+                        result,
+                        state_record,
+                        source="state_recorder",
+                        stop_on_locked=stop_on_locked,
+                    )
                 records, offset = read_new_records(metrics, offset)
                 if records:
                     last_parsed = now
@@ -315,10 +358,12 @@ def run_attempt(campaign, number, args, config):
                     if event == "task_done" and data.get("value") is True:
                         result.update(status="success", completion_event=data)
                 locked = locked_state(records)
-                if locked is not None and result["status"] != "success":
-                    # Perception LOCKED is the campaign success criterion.
-                    result.update(status="success", reason="target_locked",
-                                  completion_event=locked, locked_event=locked)
+                if locked is not None:
+                    apply_locked_observation(
+                        result,
+                        locked,
+                        stop_on_locked=stop_on_locked,
+                    )
                 elapsed_total = time.monotonic() - started
                 if result["status"] == "success":
                     break
@@ -374,6 +419,19 @@ def run_attempt(campaign, number, args, config):
                                 pose_latest.get("x"), pose_latest.get("y"),
                                 pose_latest.get("theta", 0.0),
                             ]
+                        if detect_sim_clock_freeze(
+                            latest, pose_latest, time.time(), args.stall_seconds,
+                        ):
+                            result.update(
+                                status="infrastructure_failure",
+                                reason="sim_clock_frozen",
+                                stall_pose=reported_pose,
+                                stall_anchor=watch.anchor,
+                                stationary_wall_seconds=watch.age(now),
+                                last_sample=latest,
+                                last_pose_record=pose_latest or None,
+                            )
+                            break
                         result.update(
                             status="failed",
                             reason="stationary_over_%g_wall_seconds" % args.stall_seconds,
@@ -565,6 +623,12 @@ def main():
     parser.add_argument("--stall-seconds", type=float, default=300.0)
     parser.add_argument("--radius", type=float, default=0.35)
     parser.add_argument("--max-total-seconds", type=float, default=7200.0)
+    parser.add_argument(
+        "--stop-on-locked",
+        action="store_true",
+        default=False,
+        help="End an attempt immediately on perception LOCKED instead of waiting for task_done=true.",
+    )
     args = parser.parse_args()
     # Non-interactive bash does not read ~/.bashrc, so put the user's conda
     # installation on PATH before any tmux window is created.  pipeline_env.sh

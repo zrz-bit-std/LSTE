@@ -1148,6 +1148,11 @@ class GlobalFrontierEventCallbacksMixin:
                     reopened_regions=int(reopened or 0),
                     reason=str(payload.get("reason", "unknown")),
                 )
+            restore_starved = getattr(
+                self, "_restore_suppressed_portal_on_global_starvation", None
+            )
+            if callable(restore_starved):
+                restore_starved(rospy.Time.now().to_sec())
         old_goal = self.active_frontier
         # ``on_replan_request`` is also an execution boundary. Target-route
         # failures can release the bridge lease before this callback runs, so

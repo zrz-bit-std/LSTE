@@ -1,3 +1,4 @@
+import math
 #!/usr/bin/env python3
 """One-recovery execution contract for an online structural portal edge."""
 
@@ -101,6 +102,30 @@ class GlobalFrontierPortalRecoveryMixin:
             return None, None, False
         route_graph = snapshot.route_graph
         x, y = retry.goal_xy
+        if (
+            str(getattr(retry, "failure_reason", "") or "")
+            == "physical_destination_side_not_reached"
+            and retry.portal_gate_xy is not None
+        ):
+            robot_xy = snapshot.robot_map
+            tol = float(getattr(self, "teb_xy_goal_tolerance", 0.5) or 0.5)
+            if math.hypot(x - robot_xy[0], y - robot_xy[1]) <= max(0.65, tol + 0.15):
+                gx, gy = float(retry.portal_gate_xy[0]), float(retry.portal_gate_xy[1])
+                vx, vy = x - gx, y - gy
+                vlen = math.hypot(vx, vy)
+                if vlen > 1e-6:
+                    ext_x = x + vx / vlen * 0.60
+                    ext_y = y + vy / vlen * 0.60
+                    ext_cell = self.nearest_reachable_cell(
+                        snapshot.message, route_graph.route_steps, ext_x, ext_y,
+                    )
+                    if ext_cell is not None:
+                        ex, ey = self.cell_xy(snapshot.message, ext_cell[0], ext_cell[1])
+                        ext_cm = self.candidate_costmap_distance(
+                            route_graph.validation, ex, ey,
+                        )
+                        if route_graph.validation is None or ext_cm is not None:
+                            x, y = float(ex), float(ey)
         reassociated = self.nearest_reachable_cell(
             snapshot.message, route_graph.route_steps, x, y,
         )

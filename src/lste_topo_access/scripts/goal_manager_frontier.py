@@ -101,11 +101,9 @@ class GoalManagerFrontierMixin:
         """
         if not bool(getattr(self, "global_frontier_enabled", False)):
             return False
-        if str(getattr(self, "global_frontier_graph_action", "") or "").strip().lower() != (
-            "reinspect_target"
-        ):
-            return False
         if not bool(getattr(self, "target_reinspection_pending", False)):
+            return False
+        if getattr(self, "latest_global_frontier_goal", None) is None:
             return False
         try:
             route_id = int(getattr(self, "global_frontier_route_id", 0) or 0)
@@ -114,8 +112,20 @@ class GoalManagerFrontierMixin:
             )
         except (TypeError, ValueError):
             return False
-        return route_id > 0 and graph_id > 0 and (
-            getattr(self, "latest_global_frontier_goal", None) is not None
+        if route_id <= 0:
+            return False
+        action = str(
+            getattr(self, "global_frontier_graph_action", "") or ""
+        ).strip().lower()
+        if action == "reinspect_target" and graph_id > 0:
+            return True
+        pending_id = int(getattr(self, "frontier_replan_pending_id", 0) or 0)
+        ready_id = int(getattr(self, "frontier_replan_ready_id", 0) or 0)
+        if pending_id > 0 and ready_id == pending_id:
+            return True
+        return (
+            getattr(self, "last_goal_source", "") == "global_slam_frontier"
+            and getattr(self, "teb_terminal_goal", None) is None
         )
 
     def gather_global_frontier(self, msg: PoseStamped):
