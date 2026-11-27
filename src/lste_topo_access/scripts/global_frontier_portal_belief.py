@@ -649,7 +649,7 @@ class PortalHypothesisLedger:
 
     def has_unresolved_path(
         self, start_place_id, place_memory=None, work_item_ledger=None,
-        portal_probe_ledger=None,
+        portal_probe_ledger=None, excluded_place_ids=None,
     ):
         """Return whether a covered Place can transit to graph progress.
 
@@ -674,6 +674,13 @@ class PortalHypothesisLedger:
         adjacency = self._place_graph_adjacency()
         queue = [start_place_id]
         visited = set()
+        for excluded_id in excluded_place_ids or ():
+            try:
+                val = int(excluded_id)
+            except (TypeError, ValueError):
+                continue
+            if val > 0 and val != start_place_id:
+                visited.add(val)
         pending_states = {"certified", "selected"}
         while queue:
             place_id = queue.pop(0)
@@ -759,6 +766,7 @@ class PortalHypothesisLedger:
             place_memory=place_memory,
             work_item_ledger=work_item_ledger,
             portal_probe_ledger=portal_probe_ledger,
+            excluded_place_ids=(source_id,),
         )
 
     def failed(self, portal_id, now=0.0):

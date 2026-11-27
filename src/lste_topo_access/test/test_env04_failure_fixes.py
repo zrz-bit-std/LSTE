@@ -1021,5 +1021,45 @@ class ProjectionExhaustedEgressGuardTest(unittest.TestCase):
         self.assertFalse(egress._destination_place_projection_exhausted({"id": 6}))
 
 
+class CoveredTransitNoBacktrackTest(unittest.TestCase):
+    def test_completed_leaf_does_not_allow_covered_transit_via_source(self):
+        from global_frontier_portal_belief import PortalHypothesisLedger
+
+        ledger = PortalHypothesisLedger()
+        ledger._records[5] = {
+            "id": 5,
+            "source_place_id": 4,
+            "destination_place_id": 5,
+            "state": "crossed",
+            "commit_state": "committed",
+            "crossing_count": 1,
+        }
+
+        class DummyMemory:
+            def __init__(self):
+                self._regions = {
+                    4: {"id": 4, "state": "dormant", "endpoint_observations": 1},
+                    5: {"id": 5, "state": "dormant", "endpoint_observations": 1},
+                }
+
+            def by_id(self, pid):
+                return self._regions.get(pid)
+
+        class DummyWorkItems:
+            def unresolved_count(self, pid):
+                return 1 if pid == 4 else 0
+
+        mem = DummyMemory()
+        wi = DummyWorkItems()
+        # From Place 4 -> completed leaf Place 5: must be False (cannot bounce through Place 4).
+        self.assertFalse(
+            ledger.allows_covered_transit(mem.by_id(4), mem.by_id(5), place_memory=mem, work_item_ledger=wi)
+        )
+        # From Place 5 -> Place 4 (which has unresolved work): must be True.
+        self.assertTrue(
+            ledger.allows_covered_transit(mem.by_id(5), mem.by_id(4), place_memory=mem, work_item_ledger=wi)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
