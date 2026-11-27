@@ -628,7 +628,7 @@ class GoalManagerGoalArbitrationMixin:
             self.reset_target_close_confirmation()
             return
         locked_since = getattr(self, "_locked_since_time", None)
-        locked_fallback_s = float(getattr(self, "locked_stall_fallback_seconds", 30.0) or 30.0)
+        locked_fallback_s = float(getattr(self, "locked_stall_fallback_seconds", 10.0) or 10.0)
         if (
             self.current_state == STATE_LOCKED
             and locked_since is not None
