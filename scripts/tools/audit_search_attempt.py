@@ -354,6 +354,12 @@ def main():
     audit_pass = task_success
     if result.get("status") == "infrastructure_failure":
         verdict = "infrastructure_failure"
+    elif (
+        verdict == "timeout_failure"
+        and int(metrics.get("global_frontier_events", 0) or 0) == 0
+    ):
+        verdict = "infrastructure_failure"
+        result["failure_reason"] = "global_frontier_not_ready"
     elif not timing_pass:
         verdict = "timeout_failure"
     elif not task_success:

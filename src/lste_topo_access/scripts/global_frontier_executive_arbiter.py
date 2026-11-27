@@ -275,6 +275,11 @@ class GlobalFrontierExecutiveArbiterMixin:
             sustain_reset_seconds=5.0,
         )
         self._executive_local_stall_place_id = None
+        self._executive_route_stall_bucket = LeakyBucket(
+            limit_seconds=float(getattr(self, "executive_route_stall_refresh_seconds", 18.0) or 18.0),
+            sustain_reset_seconds=3.0,
+        )
+        self._executive_route_stall_route_id = None
 
     def _ensure_executive_arbiter_init(self):
         if not hasattr(self, "_executive_lease"):
@@ -421,6 +426,51 @@ class GlobalFrontierExecutiveArbiterMixin:
             self._executive_orphan_since_wall = None
 
         self._check_portal_auth_return_stall(now_sim, now_wall)
+        self._check_exploration_route_stall(now_sim, now_wall)
+
+    def _check_exploration_route_stall(self, now_sim, now_wall):
+        """Refresh active exploration route if controller stalls (e.g. terminal_hold)."""
+        cap = float(getattr(self, "executive_route_stall_refresh_seconds", 18.0) or 0.0)
+        if cap <= 0.0:
+            return False
+        mode = self.executive_current_mode()
+        active_frontier = getattr(self, "active_frontier", None)
+        if mode not in (MODE_PLACE_EXPLORE, MODE_PORTAL_TRANSIT, MODE_RECOVERY) or active_frontier is None:
+            self._executive_route_stall_route_id = None
+            self._executive_route_stall_bucket.reset()
+            return False
+        route_id = getattr(self, "active_route_id", None)
+        if route_id != self._executive_route_stall_route_id:
+            self._executive_route_stall_route_id = route_id
+            self._executive_route_stall_bucket.limit_seconds = cap
+            self._executive_route_stall_bucket.reset()
+        pose_msg = getattr(self, "pose_odom", None)
+        pose_xy = None if pose_msg is None else (getattr(pose_msg, "x", None), getattr(pose_msg, "y", None))
+        yaw = None if pose_msg is None else getattr(pose_msg, "theta", None)
+        if yaw is None and pose_msg is not None:
+            yaw = getattr(pose_msg, "yaw", None)
+        self._executive_route_stall_bucket.update(
+            fault_active=True,
+            now=now_wall,
+            pose_xy=pose_xy,
+            yaw=yaw,
+        )
+        if self._executive_route_stall_bucket.accumulated < cap:
+            return False
+        self._executive_route_stall_bucket.reset()
+        self.active_frontier = None
+        req_replan = getattr(self, "request_replan", None)
+        if callable(req_replan):
+            req_replan(reason="executive_route_stall_refresh")
+        publish = getattr(self, "publish_status", None)
+        if callable(publish):
+            publish(
+                "executive_route_stall_refreshed",
+                mode=mode,
+                route_id=route_id,
+                now_wall=round(float(now_wall), 3),
+            )
+        return True
 
     def _check_portal_auth_return_stall(self, now_sim, now_wall):
         """Bound doorway-authentication return stalls using a leaky bucket."""

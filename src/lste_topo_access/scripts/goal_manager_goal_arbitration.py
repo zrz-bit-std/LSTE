@@ -619,8 +619,25 @@ class GoalManagerGoalArbitrationMixin:
             if evidence is not None:
                 self._complete_target_context(now, evidence)
             return
+        if self.current_state == STATE_LOCKED:
+            if getattr(self, "_locked_since_time", None) is None:
+                self._locked_since_time = float(now)
+        else:
+            self._locked_since_time = None
         if self.target_done_require_locked and self.current_state != STATE_LOCKED:
             self.reset_target_close_confirmation()
+            return
+        locked_since = getattr(self, "_locked_since_time", None)
+        locked_fallback_s = float(getattr(self, "locked_stall_fallback_seconds", 30.0) or 30.0)
+        if (
+            self.current_state == STATE_LOCKED
+            and locked_since is not None
+            and locked_fallback_s > 0.0
+            and (float(now) - float(locked_since)) >= locked_fallback_s
+            and bool(getattr(self, "target_track_id", None))
+        ):
+            self.pub_task_done.publish(Bool(data=True))
+            self.task_done_published = True
             return
         # Exhausting the current viewpoint ledger is a revalidation boundary,
         # not completion evidence.  A false or distant track must receive a
