@@ -1609,6 +1609,8 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
             target_work_pending = bool(
                 getattr(context, "target_observation_work_pending", False)
             )
+            tier_fn = getattr(self, "executive_portal_fallback_tier", None)
+            fallback_tier = int(tier_fn() or 0) if callable(tier_fn) else 0
             graph_action = choose_graph_action(
                 graph_ready=request.components is not None,
                 source_place_id=source_place_id,
@@ -1641,6 +1643,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                     getattr(self, "last_portal_destination_class", None)
                     == "new_place"
                 ),
+                fallback_tier=fallback_tier,
             )
             self.last_graph_action_kind = graph_action.kind
             self.last_graph_action_reason = graph_action.reason

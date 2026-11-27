@@ -216,5 +216,45 @@ class ExecutiveArbiterTest(unittest.TestCase):
         self.assertTrue(any(e[0] == "portal_selection_tier_fallback" for e in host.events))
 
 
+    def test_precheck_reconcile_debounces_doorway_jitter_and_active_tx(self):
+        exp = _DummyExplorer()
+        exp.place_dfs.enter(1, 2, 10)
+        exp.region_memory = _DummyRegionMemory({
+            1: {"id": 1, "state": "open", "endpoint_observations": 1},
+            2: {"id": 2, "state": "open", "endpoint_observations": 1},
+        })
+        exp.current_physical_place_id = 1
+        exp.portal_transaction = _DummyTx(active=True)
+        for idx in range(4):
+            exp.executive_tick_precheck(None, now_sim=float(idx), now_wall=float(idx))
+        self.assertEqual(exp.place_dfs.stack, [1, 2])
+
+        exp.portal_transaction = None
+        exp.executive_tick_precheck(None, now_sim=10.0, now_wall=10.0)
+        exp.executive_tick_precheck(None, now_sim=10.5, now_wall=10.5)
+        self.assertEqual(exp.place_dfs.stack, [1, 2])
+        exp.executive_tick_precheck(None, now_sim=11.1, now_wall=11.1)
+        self.assertEqual(exp.place_dfs.stack, [1])
+        self.assertEqual(exp.place_dfs.nodes[2]["state"], "completed")
+
+    def test_executive_portal_fallback_tier_activates_on_recovery_or_stall(self):
+        exp = _DummyExplorer()
+        exp.place_dfs.enter(1, 2, 10)
+        exp.current_physical_place_id = 2
+        self.assertEqual(exp.executive_portal_fallback_tier(), 0)
+
+        exp.place_dfs.nodes[2]["state"] = "recovery_returning"
+        self.assertEqual(exp.executive_portal_fallback_tier(), 2)
+        exp.target_region_claim_active = True
+        self.assertEqual(exp.executive_portal_fallback_tier(), 0)
+        exp.target_region_claim_active = False
+
+        exp.place_dfs.nodes[2]["state"] = "exploring"
+        exp.executive_local_stall_tier2_seconds = 5.0
+        exp._executive_local_stall_bucket.limit_seconds = 5.0
+        exp.executive_tick_precheck(None, now_sim=0.0, now_wall=0.0)
+        exp.executive_tick_precheck(None, now_sim=6.0, now_wall=6.0)
+        self.assertEqual(exp.executive_portal_fallback_tier(), 2)
+
 if __name__ == "__main__":
     unittest.main()

@@ -267,6 +267,14 @@ class GlobalFrontierExecutiveArbiterMixin:
             sustain_reset_seconds=5.0,
         )
         self._executive_auth_return_branch_key = None
+        self._executive_reconcile_mismatch_key = None
+        self._executive_reconcile_mismatch_ticks = 0
+        self._executive_reconcile_mismatch_since_wall = None
+        self._executive_local_stall_bucket = LeakyBucket(
+            limit_seconds=float(getattr(self, "executive_local_stall_tier2_seconds", 30.0) or 30.0),
+            sustain_reset_seconds=5.0,
+        )
+        self._executive_local_stall_place_id = None
 
     def _ensure_executive_arbiter_init(self):
         if not hasattr(self, "_executive_lease"):
@@ -296,10 +304,101 @@ class GlobalFrontierExecutiveArbiterMixin:
             return MODE_PLACE_EXPLORE
         return MODE_IDLE
 
-    def executive_tick_precheck(self, robot_map, now_sim, now_wall):
-        """Run physical-DFS reconciliation and orphan-lease cleanup each tick."""
+    def _reset_reconcile_debounce(self):
+        self._executive_reconcile_mismatch_key = None
+        self._executive_reconcile_mismatch_ticks = 0
+        self._executive_reconcile_mismatch_since_wall = None
+
+    def _debounced_reconcile_dfs(self, now_sim, now_wall):
+        """Debounce periodic DFS reconciliation against doorway jitter."""
+        pt = getattr(self, "portal_transaction", None)
+        active_auth = getattr(self, "active_portal_authentication", None)
+        if (pt is not None and getattr(pt, "active", False)) or (
+            callable(active_auth) and active_auth() is not None
+        ):
+            self._reset_reconcile_debounce()
+            return False
+
+        dfs = getattr(self, "place_dfs", None)
+        try:
+            physical_id = int(getattr(self, "current_physical_place_id", None))
+        except (TypeError, ValueError):
+            physical_id = 0
+        if (
+            dfs is None
+            or not getattr(dfs, "stack", None)
+            or physical_id <= 0
+            or dfs.stack[-1] == physical_id
+            or physical_id not in dfs.stack
+        ):
+            self._reset_reconcile_debounce()
+            return False
+
+        key = (int(dfs.stack[-1]), physical_id)
+        if key != getattr(self, "_executive_reconcile_mismatch_key", None):
+            self._executive_reconcile_mismatch_key = key
+            self._executive_reconcile_mismatch_ticks = 1
+            self._executive_reconcile_mismatch_since_wall = float(now_wall)
+        else:
+            self._executive_reconcile_mismatch_ticks += 1
+
+        req_ticks = max(1, int(getattr(self, "executive_reconcile_confirm_ticks", 3) or 3))
+        req_secs = max(0.0, float(getattr(self, "executive_reconcile_confirm_seconds", 1.0) or 1.0))
+        elapsed = float(now_wall) - float(self._executive_reconcile_mismatch_since_wall)
+        if self._executive_reconcile_mismatch_ticks >= req_ticks and elapsed >= req_secs:
+            changed = reconcile_dfs_with_physical_place(self, now_sim)
+            self._reset_reconcile_debounce()
+            return changed
+        return False
+
+    def _update_local_stall_bucket(self, now_wall):
+        mode = self.executive_current_mode()
+        physical_id = getattr(self, "current_physical_place_id", None)
+        if mode != MODE_PLACE_EXPLORE or physical_id is None:
+            self._executive_local_stall_place_id = None
+            self._executive_local_stall_bucket.reset()
+            return
+        if physical_id != getattr(self, "_executive_local_stall_place_id", None):
+            self._executive_local_stall_place_id = physical_id
+            self._executive_local_stall_bucket.limit_seconds = float(
+                getattr(self, "executive_local_stall_tier2_seconds", 30.0) or 30.0
+            )
+            self._executive_local_stall_bucket.reset()
+        pose_msg = getattr(self, "pose_odom", None)
+        pose_xy = None if pose_msg is None else (getattr(pose_msg, "x", None), getattr(pose_msg, "y", None))
+        yaw = None if pose_msg is None else getattr(pose_msg, "theta", None)
+        if yaw is None and pose_msg is not None:
+            yaw = getattr(pose_msg, "yaw", None)
+        self._executive_local_stall_bucket.update(
+            fault_active=True,
+            now=now_wall,
+            pose_xy=pose_xy,
+            yaw=yaw,
+        )
+
+    def executive_portal_fallback_tier(self):
+        """Return Tier 2 when local exploration is in recovery or stalled."""
         self._ensure_executive_arbiter_init()
-        reconcile_dfs_with_physical_place(self, now_sim)
+        if bool(getattr(self, "target_region_claim_active", False)):
+            return 0
+        dfs = getattr(self, "place_dfs", None)
+        physical_id = getattr(self, "current_physical_place_id", None)
+        if dfs is not None and physical_id is not None:
+            node = dfs.nodes.get(physical_id)
+            if isinstance(node, dict) and node.get("state") in (
+                "returning", "recovery_returning", "recovery_blocked"
+            ):
+                return 2
+        bucket = getattr(self, "_executive_local_stall_bucket", None)
+        if bucket is not None and bucket.limit_seconds > 0.0 and bucket.accumulated >= bucket.limit_seconds:
+            return 2
+        return 0
+
+    def executive_tick_precheck(self, robot_map, now_sim, now_wall):
+        """Run debounced physical-DFS reconciliation and orphan-lease cleanup."""
+        self._ensure_executive_arbiter_init()
+        self._debounced_reconcile_dfs(now_sim, now_wall)
+        self._update_local_stall_bucket(now_wall)
 
         pt = getattr(self, "portal_transaction", None)
         dep = getattr(self, "place_departure", None)
