@@ -1068,6 +1068,12 @@ class GlobalFrontierPortalEgressMixin:
                     "destination_place_id": int(destination_region["id"]),
                 }
                 continue
+            if entry_portal_id is None and physical_gate is not None:
+                # Reverse-arrival entries carry no portal_id; resolve the crossed edge by its physical gate.
+                lookup = getattr(getattr(self, "portal_hypothesis_ledger", None), "crossed_gate_at_physical_gate", None)
+                found = lookup(physical_gate) if callable(lookup) else None
+                if isinstance(found, dict):
+                    entry_portal_id = _positive_id(found.get("id"))
             completed_ledger = getattr(self, "portal_hypothesis_ledger", None)
             completed_check = getattr(completed_ledger, "enters_completed_place", None)
             if (
