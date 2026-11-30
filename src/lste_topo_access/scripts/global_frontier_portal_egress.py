@@ -318,6 +318,8 @@ class GlobalFrontierPortalEgressMixin:
                 projection.gate_xy,
                 projection.destination_xy,
                 map_to_physical_xy=project,
+                candidate_source_place_id=record.get("source_place_id"),
+                candidate_destination_place_id=destination_place_id,
             ) is not None:
                 self._report_durable_portal_crossing_unavailable(
                     portal_id, "portal_entry_sealed",

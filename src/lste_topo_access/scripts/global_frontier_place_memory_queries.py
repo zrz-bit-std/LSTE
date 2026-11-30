@@ -145,6 +145,7 @@ class FrontierRegionQueryMixin:
     def sealed_portal_entry(
         self, gate_xy, destination_xy, physical_gate_xy=None,
         physical_destination_xy=None,
+        candidate_source_place_id=None, candidate_destination_place_id=None,
     ):
         """Return a dormant place when a route re-enters through its known gate.
 
@@ -153,6 +154,11 @@ class FrontierRegionQueryMixin:
         durable topological identity. The dot-product check distinguishes
         re-entry from a legal route that leaves the same room through that
         doorway in the reverse direction.
+
+        When the caller supplies the candidate edge identity, the entry record
+        must represent the *same directed edge* (``source_place_id -> this
+        region``) for the match to count. Two distinct doorways less than
+        ``portal_entry_match_radius`` apart must not be conflated into one.
         """
         gate = as_xy(gate_xy)
         destination = as_xy(destination_xy)
@@ -193,6 +199,29 @@ class FrontierRegionQueryMixin:
                     or entered_x * proposed_x + entered_y * proposed_y <= 0.0
                 ):
                     continue
+                # Identity constraint: a dormant Place may only be re-entered
+                # along the same directed edge this entry represents. The entry
+                # records the edge ``source_place_id -> this region``; the
+                # candidate Portal is ``candidate_source -> candidate_dest``.
+                # Two different doors within the match radius (for example the
+                # P1<->P2 doorway and the adjacent P1->P3 doorway) must not be
+                # conflated. Missing identity falls back to geometry-only so
+                # legacy records and callers keep their previous behaviour.
+                if (
+                    candidate_source_place_id is not None
+                    and candidate_destination_place_id is not None
+                ):
+                    entry_source = entry.get("source_place_id")
+                    if entry_source is not None:
+                        try:
+                            same_edge = (
+                                int(entry_source) == int(candidate_source_place_id)
+                                and int(region["id"]) == int(candidate_destination_place_id)
+                            )
+                        except (TypeError, ValueError):
+                            same_edge = False
+                        if not same_edge:
+                            continue
                 if distance < best_distance:
                     best = region, entry
                     best_distance = distance

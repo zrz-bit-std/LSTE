@@ -413,12 +413,18 @@ class GlobalFrontierSelectionContextMixin:
 
     def sealed_portal_reentry(
         self, gate_xy, destination_xy, map_to_physical_xy=None,
+        candidate_source_place_id=None, candidate_destination_place_id=None,
     ):
         """Return a dormant region if this route re-enters through its gate.
 
         The check is directional: the reverse crossing is a permitted exit
         from a closed room. A confirmed visual target claim remains the sole
         intentional re-entry exception.
+
+        ``candidate_source_place_id`` / ``candidate_destination_place_id`` are
+        the durable edge identity of the candidate Portal. When supplied, the
+        sealed check only fires for the *same directed edge*, so an adjacent
+        doorway within the match radius is not mistaken for a re-entry.
         """
         if self.target_region_claim_active:
             return None
@@ -437,6 +443,8 @@ class GlobalFrontierSelectionContextMixin:
             destination_xy,
             physical_gate_xy=physical_gate,
             physical_destination_xy=physical_destination,
+            candidate_source_place_id=candidate_source_place_id,
+            candidate_destination_place_id=candidate_destination_place_id,
         )
         if matched is None:
             return None

@@ -15,7 +15,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from global_frontier_place_memory import FrontierRegionMemory
+from global_frontier_place_memory import FrontierRegionMemory, PLACE_DORMANT
 from global_frontier_grid import xy_to_grid_cell as grid_xy_to_grid_cell
 from global_frontier_topology import (
     adjacent_place_transition_goals,
@@ -154,6 +154,41 @@ class FrontierRegionMemoryTest(unittest.TestCase):
                 labels, steps, 2, 6, source_label=9, closed_labels={9},
             )
         )
+
+    def test_sealed_portal_distinguishes_adjacent_doors_by_edge_identity(self):
+        # Two distinct doors can be closer than portal_entry_match_radius: the
+        # P1<->P2 doorway (21.05, 6.55) and the P1->P3 doorway (21.54, 8.41)
+        # are ~1.9 m apart. Without the directed-edge identity check the P3
+        # candidate would be read as re-entering the dormant P2 through the
+        # other door.
+        memory = self.make_memory()
+        memory.regions.append({
+            "id": 2, "state": PLACE_DORMANT, "x": 21.25, "y": 5.95,
+            "entry_portals": [{
+                "gate": [21.05, 6.55], "inside": [21.25, 5.95],
+                "source_place_id": 1,
+            }],
+        })
+        memory.regions.append({
+            "id": 1, "state": PLACE_DORMANT, "x": 20.8, "y": 7.7,
+            "entry_portals": [{
+                "gate": [21.05, 6.55], "inside": [20.80, 7.75],
+                "source_place_id": 2,
+            }],
+        })
+
+        # P3 candidate (edge 1 -> 3) must not match the P1<->P2 door.
+        self.assertIsNone(memory.sealed_portal_entry(
+            (21.54, 8.41), (22.78, 8.40),
+            candidate_source_place_id=1, candidate_destination_place_id=3,
+        ))
+        # A genuine re-entry of P2 (edge 1 -> 2) is still sealed.
+        matched = memory.sealed_portal_entry(
+            (21.05, 6.55), (21.25, 5.95),
+            candidate_source_place_id=1, candidate_destination_place_id=2,
+        )
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched[0]["id"], 2)
 
     def test_sealed_portal_ledger_rejects_reentry_but_allows_departure(self):
         # The entry direction is part of a portal fact. A dormant room must

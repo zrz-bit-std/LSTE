@@ -1174,12 +1174,26 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
             portal_gate_xy = self.cell_xy(
                 request.message, source.gate_row, source.gate_col,
             )
+            # Resolve the durable edge identity so the sealed check only fires
+            # for the *same directed edge*, not an adjacent doorway within the
+            # match radius.
+            candidate_source = None
+            candidate_destination = None
+            candidate_hypothesis_id = getattr(source, "hypothesis_id", None)
+            hypothesis_ledger = getattr(self, "portal_hypothesis_ledger", None)
+            if candidate_hypothesis_id is not None and hypothesis_ledger is not None:
+                hypothesis_record = hypothesis_ledger.get(candidate_hypothesis_id)
+                if isinstance(hypothesis_record, dict):
+                    candidate_source = hypothesis_record.get("source_place_id")
+                    candidate_destination = hypothesis_record.get("destination_place_id")
             if (
                 portal_gate_xy is not None
                 and self.sealed_portal_reentry(
                     portal_gate_xy,
                     (portal_x, portal_y),
                     map_to_physical_xy=request.map_to_physical_xy,
+                    candidate_source_place_id=candidate_source,
+                    candidate_destination_place_id=candidate_destination,
                 ) is not None
             ):
                 rejected_notes.append(self._note_portal_deferral(
