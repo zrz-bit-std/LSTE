@@ -141,6 +141,14 @@ class GlobalFrontierPortalArrivalCommitMixin:
             int(exit_item["id"]), now,
             reason="reverse_arrival_committed",
         )
+        completed_ledger = getattr(self, "portal_hypothesis_ledger", None)
+        mark_done = getattr(completed_ledger, "mark_exit_completed", None)
+        if callable(mark_done):
+            mark_done(
+                int(exit_item.get("portal_id", portal_id)),
+                int(room_place_id),
+                now,
+            )
         self.publish_status(
             "place_exit_completed",
             work_item_id=int(exit_item["id"]),
@@ -1055,6 +1063,11 @@ class GlobalFrontierPortalArrivalCommitMixin:
             else hypothesis_ledger.crossed(portal_id, now=now)
         )
         if crossed is not None:
+            note = getattr(hypothesis_ledger, "note_crossing", None)
+            signature = getattr(self, "graph_progress_signature", None)
+            from_place = getattr(arrival, "source_region_id", None)
+            if callable(note) and callable(signature) and from_place is not None:
+                note(int(crossed["id"]), int(from_place), signature())
             prior_destination = crossed.get("destination_place_id")
             self.publish_status(
                 "portal_hypothesis_crossed",

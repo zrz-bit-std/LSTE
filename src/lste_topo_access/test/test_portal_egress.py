@@ -509,6 +509,12 @@ class PortalEgressTest(unittest.TestCase):
         explorer.target_region_claim_active = True
         self.assertIsNone(explorer.select_durable_portal_egress(snapshot()))
 
+    def test_egress_respects_closed_room_entry_seal(self):
+        explorer = DurableEgressExplorer()
+        explorer.sealed_portal_reentry = lambda *_args, **_kwargs: {"id": 1}
+
+        self.assertIsNone(explorer.select_durable_portal_egress(snapshot()))
+
     def test_covered_to_covered_egress_without_progress_is_rejected(self):
         explorer = CoveredTransitEgressExplorer(with_progress=False)
 
@@ -819,6 +825,43 @@ class PortalEgressTest(unittest.TestCase):
         self.assertEqual(
             explorer.events[-1][1]["reason"], "portal_entry_sealed",
         )
+
+    def test_crossing_respects_exit_completed_marker(self):
+        explorer = DurableEgressExplorer()
+        record, _created = explorer.portal_hypothesis_ledger.certify(
+            4, (2.0, 0.0), (3.0, 0.0), now=1.0,
+        )
+        explorer.portal_hypothesis_ledger.crossed(record["id"], now=2.0)
+        explorer.portal_hypothesis_ledger.bind_destination(
+            record["id"], 9, now=2.0,
+        )
+        explorer.portal_hypothesis_ledger.mark_exit_completed(
+            record["id"], 9, now=3.0,
+        )
+        explorer.graph_route_portal_id = record["id"]
+        explorer.portal_probe_ledger = SimpleNamespace(
+            snapshot=lambda: [{
+                "id": 17,
+                "portal_id": record["id"],
+                "state": "certified",
+            }],
+        )
+
+        candidate = explorer.select_durable_portal_crossing(crossing_snapshot())
+
+        self.assertIsNone(candidate)
+        self.assertEqual(
+            explorer.events[-1][1]["reason"], "portal_exit_completed",
+        )
+
+    def test_egress_respects_exit_completed_marker(self):
+        explorer = DurableEgressExplorer()
+        explorer.region["entry_portals"][0]["portal_id"] = 3
+        explorer.portal_hypothesis_ledger.enters_completed_place = (
+            lambda *_args, **_kwargs: True
+        )
+
+        self.assertIsNone(explorer.select_durable_portal_egress(snapshot()))
 
     def test_destination_side_pose_is_explicitly_preobserved_crossing(self):
         explorer = DurableEgressExplorer()

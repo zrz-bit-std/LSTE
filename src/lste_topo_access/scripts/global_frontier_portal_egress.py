@@ -324,6 +324,16 @@ class GlobalFrontierPortalEgressMixin:
                 )
                 return None
 
+        completed_check = getattr(ledger, "enters_completed_place", None)
+        if (
+            destination_place_id is not None
+            and callable(completed_check)
+            and completed_check(portal_id, destination_place_id)
+        ):
+            self._report_durable_portal_crossing_unavailable(
+                portal_id, "portal_exit_completed",
+            )
+            return None
         goal = crossing_goal(projection, required_depth)
         if goal is None:
             self._report_durable_portal_crossing_unavailable(
@@ -881,6 +891,35 @@ class GlobalFrontierPortalEgressMixin:
             return True, None
         return True, (parent, entry)
 
+    def graph_progress_signature(self):
+        # Stable progress facts only; crossings themselves never change them.
+        regions = getattr(getattr(self, "region_memory", None), "regions", ())
+        items = getattr(getattr(self, "place_work_items", None), "snapshot", None)
+        resolved = 0
+        if callable(items):
+            resolved = sum(
+                1 for item in items()
+                if isinstance(item, dict)
+                and item.get("state") == "resolved"
+                and item.get("kind") != "portal_exit"
+            )
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        bound = 0
+        if ledger is not None:
+            bound = sum(
+                1 for record in ledger.snapshot()
+                if record.get("destination_place_id") is not None
+            )
+        return (len(regions), resolved, bound)
+
+    def _covered_transit_reverses_without_progress(self, portal_id, from_place_id):
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        check = getattr(ledger, "reverses_without_progress", None)
+        signature = getattr(self, "graph_progress_signature", None)
+        if portal_id is None or not callable(check) or not callable(signature):
+            return False
+        return bool(check(portal_id, from_place_id, signature()))
+
     def select_durable_portal_egress(self, snapshot):
         """Return one remembered reverse egress candidate, if executable."""
         self.last_durable_portal_egress_unavailable = None
@@ -1010,10 +1049,44 @@ class GlobalFrontierPortalEgressMixin:
                 last_unavailable_fields = {}
                 continue
             destination_region = reverse_exit[0]
+            # A closed Place must not be re-entered through its own gate;
+            # the reverse (outward) crossing stays permitted.
+            sealed_check = getattr(self, "sealed_portal_reentry", None)
+            if callable(sealed_check) and sealed_check(
+                gate_xy,
+                goal_xy,
+                map_to_physical_xy=lambda x, y: (
+                    self._durable_egress_physical_projection(
+                        snapshot.message, robot, (x, y), (x, y),
+                    )[1]
+                ),
+            ) is not None:
+                last_unavailable_reason = "portal_entry_sealed"
+                last_unavailable_fields = {
+                    "destination_place_id": int(destination_region["id"]),
+                }
+                continue
+            completed_ledger = getattr(self, "portal_hypothesis_ledger", None)
+            completed_check = getattr(completed_ledger, "enters_completed_place", None)
+            if (
+                entry_portal_id is not None
+                and callable(completed_check)
+                and completed_check(entry_portal_id, destination_region["id"])
+            ):
+                last_unavailable_reason = "portal_exit_completed"
+                last_unavailable_fields = {
+                    "destination_place_id": int(destination_region["id"]),
+                }
+                continue
             if not (
                 self._egress_is_dfs_parent_return(destination_region)
-                or self._covered_portal_transit_is_allowed(
-                    region, destination_region,
+                or (
+                    self._covered_portal_transit_is_allowed(
+                        region, destination_region,
+                    )
+                    and not self._covered_transit_reverses_without_progress(
+                        entry_portal_id, place_id,
+                    )
                 )
                 or self._egress_is_owned_portal_exit(
                     place_id, entry_portal_id,

@@ -1189,6 +1189,26 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 ))
                 continue
 
+            done_ledger = getattr(self, "portal_hypothesis_ledger", None)
+            done_id = getattr(source, "hypothesis_id", None)
+            done_record = (
+                done_ledger.get(done_id)
+                if done_ledger is not None and done_id is not None else None
+            )
+            done_place = (
+                done_record.get("exit_completed_place_id")
+                if isinstance(done_record, dict) else None
+            )
+            if (
+                done_place is not None
+                and not getattr(self, "target_region_claim_active", False)
+                and getattr(self, "current_physical_place_id", None) != done_place
+            ):
+                rejected_notes.append(self._note_portal_deferral(
+                    done_id, "portal_exit_completed", request.now,
+                ))
+                continue
+
             path_distance = (
                 costmap_distance
                 if costmap_distance is not None

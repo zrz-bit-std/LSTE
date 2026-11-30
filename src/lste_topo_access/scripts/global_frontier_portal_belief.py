@@ -639,7 +639,7 @@ class PortalHypothesisLedger:
 
     def has_unresolved_path(
         self, start_place_id, place_memory=None, work_item_ledger=None,
-        portal_probe_ledger=None,
+        portal_probe_ledger=None, exclude_place_id=None,
     ):
         """Return whether a covered Place can transit to graph progress.
 
@@ -663,7 +663,14 @@ class PortalHypothesisLedger:
 
         adjacency = self._place_graph_adjacency()
         queue = [start_place_id]
+        # The Place being left is not progress: a path that only returns
+        # through it would justify an endless back-and-forth.
         visited = set()
+        try:
+            if exclude_place_id is not None and int(exclude_place_id) != start_place_id:
+                visited.add(int(exclude_place_id))
+        except (TypeError, ValueError):
+            pass
         pending_states = {"certified", "selected"}
         while queue:
             place_id = queue.pop(0)
@@ -749,7 +756,67 @@ class PortalHypothesisLedger:
             place_memory=place_memory,
             work_item_ledger=work_item_ledger,
             portal_probe_ledger=portal_probe_ledger,
+            exclude_place_id=source_id,
         )
+
+    def mark_exit_completed(self, portal_id, place_id, now=0.0):
+        # The Place behind this Portal was fully explored and exited. The mark
+        # is durable and only blocks re-entering that Place through this edge.
+        record = self._by_id(portal_id)
+        if record is None:
+            return None
+        try:
+            place_id = int(place_id)
+        except (TypeError, ValueError):
+            return None
+        if place_id <= 0:
+            return None
+        record["exit_completed_place_id"] = place_id
+        record["exit_completed_at"] = float(now)
+        return record
+
+    def enters_completed_place(self, portal_id, destination_place_id):
+        # True when crossing this Portal would re-enter an exited Place.
+        record = self._by_id(portal_id)
+        if record is None:
+            return False
+        completed = record.get("exit_completed_place_id")
+        try:
+            return completed is not None and int(completed) == int(destination_place_id)
+        except (TypeError, ValueError):
+            return False
+
+    def clear_exit_completed(self, portal_id):
+        # Explicit unseal, e.g. a confirmed visual target needs this room.
+        record = self._by_id(portal_id)
+        if record is None:
+            return None
+        record.pop("exit_completed_place_id", None)
+        record.pop("exit_completed_at", None)
+        return record
+
+    def note_crossing(self, portal_id, from_place_id, signature):
+        # Remember where the last crossing started and the graph progress then.
+        record = self._by_id(portal_id)
+        if record is None:
+            return None
+        record["last_crossing_from_place_id"] = from_place_id
+        record["last_crossing_signature"] = signature
+        return record
+
+    def reverses_without_progress(self, portal_id, from_place_id, signature):
+        # True when this Portal is crossed back with no graph progress since.
+        record = self._by_id(portal_id)
+        if record is None:
+            return False
+        last_from = record.get("last_crossing_from_place_id")
+        if last_from is None or "last_crossing_signature" not in record:
+            return False
+        try:
+            reverse = int(last_from) != int(from_place_id)
+        except (TypeError, ValueError):
+            return False
+        return reverse and record["last_crossing_signature"] == signature
 
     def failed(self, portal_id, now=0.0):
         """Record one failed attempt while keeping the doorway discoverable."""
