@@ -255,6 +255,57 @@ class GlobalFrontierPlanningNavfnMixin:
             return int(place_id)
         return None
 
+    def _place_scope_allowed_mask(self, mask):
+        """Dilate a Place core back by the structural erosion radius.
+
+        ``current_place_scope_mask`` holds the structural Place *core*: free
+        space with ``region_topology_clearance`` eroded away from every
+        obstacle.  A doorway narrower than twice that radius loses the cells in
+        its throat, so a goal that sits in the same Place but behind the door
+        produced a path that "left the Place" even though Navfn reached it.
+        Every such candidate was then deferred for 180 s, which is what made an
+        exploration start depend on the initial heading.
+
+        Dilating the core by the same radius restores exactly the cells the
+        erosion removed while still refusing cells that belong to another
+        Place.  The result is cached per SLAM snapshot because the mask is
+        rebuilt on every map update.
+        """
+        message = getattr(self, "current_place_scope_message", None)
+        place_id = getattr(self, "current_place_scope_id", None)
+        cache = getattr(self, "_place_scope_allow_cache", None)
+        if (cache is not None and cache.get("mask") is mask
+                and cache.get("place") == place_id
+                and cache.get("message") is message):
+            return cache["allow"]
+        resolution = 0.0
+        if message is not None:
+            resolution = float(message.info.resolution)
+        radius = 0
+        if resolution > 0.0:
+            radius = int(math.ceil(
+                max(0.0, float(getattr(self, "region_topology_clearance", 0.0)))
+                / resolution
+            ))
+        allow = mask
+        if radius > 0:
+            # Separable box dilation: horizontal pass, then vertical pass.
+            allow = mask.copy()
+            for offset in range(1, radius + 1):
+                allow[:, offset:] |= mask[:, :-offset]
+                allow[:, :-offset] |= mask[:, offset:]
+            horizontal = allow.copy()
+            for offset in range(1, radius + 1):
+                allow[offset:, :] |= horizontal[:-offset, :]
+                allow[:-offset, :] |= horizontal[offset:, :]
+        self._place_scope_allow_cache = {
+            "mask": mask,
+            "place": place_id,
+            "message": message,
+            "allow": allow,
+        }
+        return allow
+
     def _navfn_path_in_local_place(self, path, place_id):
         """Check every interpolated path point against one current Place mask."""
         mask = getattr(self, "current_place_scope_mask", None)
@@ -265,6 +316,7 @@ class GlobalFrontierPlanningNavfnMixin:
                 or getattr(self, "current_physical_place_id", place_id) != place_id
                 or not path):
             return None
+        allow = self._place_scope_allowed_mask(mask)
         resolution = float(message.info.resolution)
         origin = message.info.origin.position
         points = []
@@ -284,14 +336,14 @@ class GlobalFrontierPlanningNavfnMixin:
                 y = start[1] + fraction*(end[1]-start[1])
                 col = int(math.floor((x-origin.x)/resolution))
                 row = int(math.floor((y-origin.y)/resolution))
-                if not (0 <= row < mask.shape[0] and 0 <= col < mask.shape[1]
-                        and mask[row,col]):
+                if not (0 <= row < allow.shape[0] and 0 <= col < allow.shape[1]
+                        and allow[row,col]):
                     return False
         if len(points) == 1:
             col = int(math.floor((points[0][0]-origin.x)/resolution))
             row = int(math.floor((points[0][1]-origin.y)/resolution))
-            return bool(0 <= row < mask.shape[0] and 0 <= col < mask.shape[1]
-                        and mask[row,col])
+            return bool(0 <= row < allow.shape[0] and 0 <= col < allow.shape[1]
+                        and allow[row,col])
         return True
 
     def _store_navfn_validation_result(

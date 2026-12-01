@@ -130,6 +130,36 @@ class NavfnAsyncValidationTest(unittest.TestCase):
         explorer.current_place_scope_valid = False
         self.assertIsNone(explorer._navfn_path_in_local_place([(1.2,1.2)],2))
 
+    def test_navfn_local_path_may_cross_a_doorway_eroded_from_the_place_core(self):
+        """A door narrower than 2*clearance is erased from the Place core.
+
+        The goal stays inside the same Place, but the path has to cross the
+        throat cells the structural erosion removed. That used to be reported
+        as a path leak, so every candidate behind a door was deferred and an
+        exploration could only start where the first scan happened to produce a
+        wide-open Place. The core is now dilated back by the erosion radius.
+        """
+        import numpy as np
+        explorer = _SlowNavfnExplorer()
+        mask = np.zeros((10, 20), dtype=bool)
+        mask[:, :9] = True          # corridor part of the Place core
+        mask[:, 11:] = True         # room part of the same Place core
+        # columns 9 and 10 are the doorway throat removed by the erosion
+        explorer.current_place_scope_mask = mask
+        explorer.current_place_scope_valid = True
+        explorer.current_place_scope_id = 3
+        explorer.current_physical_place_id = 3
+        explorer.region_topology_clearance = 1.0
+        explorer.current_place_scope_message = SimpleNamespace(
+            info=SimpleNamespace(resolution=1.0,
+                origin=SimpleNamespace(position=SimpleNamespace(x=0.0,y=0.0)))
+        )
+        self.assertTrue(
+            explorer._navfn_path_in_local_place([(1.2,2.5),(18.2,2.5)],3))
+        # A path that leaves the dilated footprint is still rejected.
+        self.assertFalse(
+            explorer._navfn_path_in_local_place([(1.2,2.5),(40.2,2.5)],3))
+
     def test_only_local_place_owned_goal_binds_a_path_to_scope(self):
         import numpy as np
         explorer = _SlowNavfnExplorer()
