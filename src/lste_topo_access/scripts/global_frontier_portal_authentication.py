@@ -1514,6 +1514,40 @@ class GlobalFrontierPortalAuthenticationMixin:
         )
         room_stack.append(active_room)
         self.active_semantic_room = active_room
+        ensure_exit = (
+            None if item_ledger is None
+            else getattr(item_ledger, "ensure_place_exit", None)
+        )
+        if callable(ensure_exit):
+            gate_for_exit = portal.get("map_gate") or portal.get("physical_gate")
+            inside_for_exit = (
+                portal.get("map_destination")
+                or portal.get("physical_destination")
+                or destination_goal
+            )
+            generation = int(destination_region.get("visits", 0) or 0)
+            exit_id = ensure_exit(
+                dest_place_id,
+                portal_id,
+                source_place_id,
+                gate_for_exit,
+                inside_for_exit,
+                now=now,
+                generation=generation,
+            )
+            if exit_id is not None:
+                portal["exit_work_item_id"] = int(exit_id)
+                self.publish_status(
+                    "place_exit_created",
+                    work_item_id=int(exit_id),
+                    place_id=dest_place_id,
+                    parent_place_id=source_place_id,
+                    portal_id=portal_id,
+                    generation=generation,
+                )
+        clear_lease = getattr(self, "_clear_graph_route_plan_lease", None)
+        if callable(clear_lease):
+            clear_lease("portal_place_entered")
         self.current_physical_place_id = dest_place_id
         self.active_frontier_region_id = dest_place_id
         invalidate_scope = getattr(self, "_invalidate_place_scope_for_handoff", None)

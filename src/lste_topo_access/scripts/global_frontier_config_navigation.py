@@ -294,6 +294,10 @@ class GlobalFrontierNavigationConfigurationMixin:
         # Portal targets are physical proofs. Preserve the controller success
         # radius explicitly so their endpoint builder can stay beyond it.
         self.teb_xy_goal_tolerance = teb_xy_goal_tolerance
+        self.portal_auth_entry_goal_margin = max(
+            float(getattr(self, "portal_auth_entry_goal_margin", 0.40)),
+            teb_xy_goal_tolerance + 0.15,
+        )
         self.endpoint_terminal_wait_radius = max(
             0.8, teb_xy_goal_tolerance + 0.50
         )

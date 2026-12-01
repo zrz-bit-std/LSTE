@@ -99,6 +99,23 @@ class GlobalFrontierCandidateScoringMixin(GlobalFrontierCandidateLifecycleMixin)
             heading_penalty,
             request.semantic_hint,
         )
+        if (
+            context.source_place_id is not None
+            and int(context.source_place_id) in getattr(self, "place_sus_locked", ())
+        ):
+            hotspots = getattr(self, "semantic_hotspots", None)
+            if hotspots is not None:
+                phys_xy = (
+                    (float(candidate.x), float(candidate.y))
+                    if getattr(request, "map_to_physical_xy", None) is None
+                    else request.map_to_physical_xy(float(candidate.x), float(candidate.y))
+                )
+                if phys_xy is not None:
+                    score += hotspots.hotspot_bonus(
+                        int(context.source_place_id), phys_xy,
+                    )
+            if getattr(candidate, "work_item_match", "") == "semantic_hotspot":
+                score += 3.0
         target_direction = False
         target_belief = getattr(self, "target_belief", None)
         if (

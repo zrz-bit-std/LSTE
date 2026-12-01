@@ -6,6 +6,8 @@ sealed-portal rule.  It deliberately contains no candidate scoring or ROS
 planner calls, so those policies can evolve independently.
 """
 
+import math
+
 import numpy as np
 
 from global_frontier_models import FrontierSelectionContext
@@ -726,6 +728,10 @@ class GlobalFrontierSelectionContextMixin:
                     uncrossed_child_portals=uncrossed,
                     pending_gp_branches=pending_gp,
                     occluded_check_done=occluded_done,
+                    place_sus_locked=(
+                        int(source_place_id)
+                        in getattr(self, "place_sus_locked", ())
+                    ),
                     max_ray_m=float(getattr(self, "pass_wall_backed_ray_m", 2.2)),
                     corridor_min_unknown_cells=int(
                         getattr(self, "pass_corridor_min_unknown_cells", 30)
@@ -779,11 +785,144 @@ class GlobalFrontierSelectionContextMixin:
                         wall_backed_count=len(policy["wall_backed_indices"]),
                         reason="sustained_pass_no_positive_clues",
                     )
+            active_sus_hotspots = ()
+            if (
+                source_place_id is not None
+                and int(source_place_id) in getattr(self, "place_sus_locked", ())
+            ):
+                _dfs = getattr(self, "place_dfs", None)
+                _dfs_stack = () if _dfs is None else tuple(getattr(_dfs, "stack", ()) or ())
+                _hotspots = getattr(self, "semantic_hotspots", None)
+                if len(_dfs_stack) > 1 and _hotspots is not None:
+                    _pose = getattr(self, "pose_odom", None)
+                    if _pose is not None:
+                        _hotspots.mark_observed_from_pose(
+                            int(source_place_id),
+                            (float(_pose.x), float(_pose.y)),
+                            float(_pose.theta),
+                            now,
+                        )
+                    active_sus_hotspots = _hotspots.uninspected_clusters(
+                        int(source_place_id), min_hits=2, max_clusters=3,
+                    )
+                    if active_sus_hotspots:
+                        all_hs = [
+                            c for c in _hotspots.clusters(int(source_place_id))
+                            if int(c.get("hits", 0)) >= 2
+                        ]
+                        hs_xys = [(float(c["x"]), float(c["y"])) for c in all_hs]
+                        kept_supports = []
+                        for s in supports:
+                            anchor = getattr(s, "anchor_xy", None)
+                            if anchor is None:
+                                kept_supports.append(s)
+                                continue
+                            phys_anchor = (
+                                anchor if map_to_physical_xy is None
+                                else map_to_physical_xy(float(anchor[0]), float(anchor[1]))
+                            )
+                            if phys_anchor is None or any(
+                                math.hypot(float(phys_anchor[0]) - hx, float(phys_anchor[1]) - hy) <= 3.0
+                                for hx, hy in hs_xys
+                            ):
+                                kept_supports.append(s)
+                        supports = tuple(kept_supports)
+                        prune_non_hs = getattr(ledger, "prune_non_hotspot_observations", None)
+                        pruned_ids = (
+                            prune_non_hs(int(source_place_id), hs_xys, keep_radius=3.0, now=now)
+                            if callable(prune_non_hs) else []
+                        )
+                        if pruned_ids:
+                            pub = getattr(self, "publish_status", None)
+                            if callable(pub):
+                                pub(
+                                    "sus_place_non_hotspot_wis_pruned",
+                                    place_id=int(source_place_id),
+                                    pruned_wi_ids=list(pruned_ids),
+                                    active_hotspot_count=len(active_sus_hotspots),
+                                )
             work_item_cells, work_item_details = ledger.reconcile(
                 source_place_id,
                 supports,
                 now=now,
             )
+            if (
+                source_place_id is not None
+                and int(source_place_id) in getattr(self, "place_sus_locked", ())
+            ):
+                hotspots = getattr(self, "semantic_hotspots", None)
+                if hotspots is not None:
+                    pose = getattr(self, "pose_odom", None)
+                    if pose is not None:
+                        hotspots.mark_observed_from_pose(
+                            int(source_place_id),
+                            (float(pose.x), float(pose.y)),
+                            float(pose.theta),
+                            now,
+                        )
+                    snap_fn = getattr(ledger, "snapshot", None)
+                    resolve_hs = getattr(ledger, "resolve_semantic_hotspot", None)
+                    if callable(snap_fn) and callable(resolve_hs):
+                        for wi in snap_fn():
+                            if (
+                                wi.get("kind") != "semantic_hotspot"
+                                or int(wi.get("place_id", -1)) != int(source_place_id)
+                                or wi.get("state") != "unresolved"
+                            ):
+                                continue
+                            cid = wi.get("hotspot_cluster_id")
+                            cl = hotspots.cluster_by_id(int(source_place_id), cid)
+                            if cl is None or cl.get("inspected"):
+                                resolve_hs(int(source_place_id), cid, now, reason="hotspot_inspected")
+                            elif int(wi.get("attempt_count", 0) or 0) >= 2:
+                                hotspots.mark_cluster_exhausted(int(source_place_id), cid)
+                                resolve_hs(int(source_place_id), cid, now, reason="hotspot_attempts_exhausted")
+                    ensure_hs = getattr(ledger, "ensure_semantic_hotspot", None)
+                    synced_ids = []
+                    synced_clusters = hotspots.uninspected_clusters(
+                        int(source_place_id), min_hits=2, max_clusters=3,
+                    )
+                    if callable(ensure_hs):
+                        for cl in synced_clusters:
+                            dx = float(cl["x"]) - float(cl.get("origin_x", cl["x"]))
+                            dy = float(cl["y"]) - float(cl.get("origin_y", cl["y"]))
+                            norm = math.hypot(dx, dy)
+                            if norm <= 1e-6:
+                                normal_xy = (1.0, 0.0)
+                            else:
+                                normal_xy = (dx / norm, dy / norm)
+                            hs_id = ensure_hs(
+                                int(source_place_id),
+                                cl["id"],
+                                (cl["x"], cl["y"]),
+                                normal_xy,
+                                cl["weight"],
+                                now=now,
+                            )
+                            if hs_id is not None:
+                                synced_ids.append(int(hs_id))
+                    hs_sigs = getattr(self, "_semantic_hotspot_last_sig_by_place", None)
+                    if hs_sigs is None:
+                        hs_sigs = self._semantic_hotspot_last_sig_by_place = {}
+                    hs_sig = tuple(synced_ids)
+                    if synced_ids and hs_sigs.get(int(source_place_id)) != hs_sig:
+                        hs_sigs[int(source_place_id)] = hs_sig
+                        pub = getattr(self, "publish_status", None)
+                        if callable(pub):
+                            pub(
+                                "semantic_hotspot_wi_synced",
+                                place_id=int(source_place_id),
+                                hotspot_wis=synced_ids,
+                                clusters=[
+                                    {
+                                        "id": int(c["id"]),
+                                        "xy": [round(float(c["x"]), 2), round(float(c["y"]), 2)],
+                                        "weight": round(float(c["weight"]), 2),
+                                        "labels": list(c.get("labels", ())),
+                                    }
+                                    for c in synced_clusters
+                                ],
+                            )
             if scope_mask is not None and self.current_place_scope_map_stamp is not None:
                 from global_frontier_work_item_map_evidence import frontier_work_evidence
                 proof = frontier_work_evidence(frontier, scope_mask, work_item_cells,

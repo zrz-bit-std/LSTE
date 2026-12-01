@@ -379,10 +379,24 @@ class GlobalFrontierEventCallbacksMixin:
         pass_since = getattr(self, "place_pass_since", None)
         if pass_since is None:
             pass_since = self.place_pass_since = {}
+        sus_locked = getattr(self, "place_sus_locked", None)
+        if sus_locked is None:
+            sus_locked = self.place_sus_locked = set()
         if state_name == "PASS":
-            pass_since.setdefault(place_id, float(stamp))
+            if place_id not in sus_locked:
+                pass_since.setdefault(place_id, float(stamp))
         elif state_name in ("SUSPICIOUS", "LOCKED"):
             pass_since.pop(place_id, None)
+            if place_id not in sus_locked:
+                sus_locked.add(place_id)
+                pub = getattr(self, "publish_status", None)
+                if callable(pub):
+                    pub(
+                        "place_sus_locked",
+                        place_id=int(place_id),
+                        state=state_name,
+                        subtype=str(getattr(message, "subtype", "") or ""),
+                    )
 
     def on_detections(self, message, portal_observation_context=None):
         """Associate semantic detections with the current physical Place."""
@@ -424,6 +438,26 @@ class GlobalFrontierEventCallbacksMixin:
         self._record_semantic_observation(
             int(place_id), labels, target_labels, stamp,
         )
+        hotspots = getattr(self, "semantic_hotspots", None)
+        pose = getattr(self, "pose_odom", None)
+        scan = getattr(self, "gp_branch_scan", None)
+        if hotspots is not None and pose is not None and scan is not None:
+            hotspots.observe_detections(
+                int(place_id),
+                getattr(message, "env_dets", ()) or (),
+                getattr(getattr(self, "semantic_place_belief", None), "intent", None) or getattr(self, "semantic_task_intent", None),
+                (float(pose.x), float(pose.y)),
+                float(pose.theta),
+                scan,
+                getattr(self, "gp_branch_camera_info", None),
+                stamp,
+            )
+            hotspots.mark_observed_from_pose(
+                int(place_id),
+                (float(pose.x), float(pose.y)),
+                float(pose.theta),
+                stamp,
+            )
 
     def gather_goal_arbitration(self, message):
         return GlobalFrontierEventCallbacksMixin._enqueue_or_apply(

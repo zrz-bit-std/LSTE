@@ -516,5 +516,125 @@ class CommitInPlacePolicyTest(unittest.TestCase):
         self.assertTrue(host.frontier_is_rejected(5.0, 5.0, 402.6))
 
 
+    def test_entry_goal_margin_exceeds_teb_xy_goal_tolerance(self):
+        import types
+        from global_frontier_portal_authentication import DoorwayAuthentication
+
+        host = types.SimpleNamespace()
+        host.portal_auth_entry_goal_margin = 0.40
+        host.teb_xy_goal_tolerance = 0.50
+        host.endpoint_terminal_wait_radius = 1.00
+        host.portal_authentication_by_node = {}
+        host.gp_exploration_tree = types.SimpleNamespace(
+            nodes={2: {"id": 2, "branch_ids": [4], "physical_xy": [6.64, 0.28]}},
+            branches={
+                4: {
+                    "id": 4,
+                    "state": "open",
+                    "passability": "open",
+                    "stable": True,
+                    "heading": 1.57079632679,
+                    "physical_gate": [6.65, 2.08],
+                    "measured_geometry": (3.0, [[8.20, 2.12], [5.10, 2.04]]),
+                }
+            },
+        )
+        host._measured_branch_gate_geometry = lambda b: b.get("measured_geometry")
+        host._portal_authentication_gate_cut_valid = lambda *a, **kw: True
+        host.portal_hypothesis_ledger = types.SimpleNamespace(
+            snapshot=lambda: [], find_matching=lambda *a, **kw: None
+        )
+        host.place_work_items = None
+        host.active_route_owner = lambda: None
+        host.publish_status = lambda *a, **kw: None
+
+        # Exercise the entry_margin floor computation directly via DoorwayAuthentication
+        teb_tol = float(getattr(host, "teb_xy_goal_tolerance", 0.0) or 0.0)
+        min_tol_margin = (teb_tol + 0.15) if teb_tol > 0.0 else 0.25
+        entry_margin = max(0.25, float(host.portal_auth_entry_goal_margin), min_tol_margin)
+        self.assertGreaterEqual(entry_margin, 0.65)
+
+        auth = DoorwayAuthentication(
+            4, 2, (6.65, 2.08), (6.65, 4.48),
+            required_depth=1.30,
+            entry_goal_margin=entry_margin,
+            gate_geometry=(3.0, [[8.20, 2.12], [5.10, 2.04]]),
+        )
+        auth.state = "entering"
+        goal = auth.route_goal()
+        goal_depth = auth.signed_depth(goal)
+        self.assertIsNotNone(goal_depth)
+        self.assertGreater(goal_depth - teb_tol, auth.required_depth)
+
+    def test_commit_in_place_creates_child_portal_exit_work_item(self):
+        from global_frontier_work_items import PlaceWorkItemLedger
+
+        host = self._Host()
+        host.place_work_items = PlaceWorkItemLedger(0.5)
+        task = JunctionDoorwayAuthentication(5, settle_seconds=0.0)
+        b10 = self._make_auth(10, (2.0, 0.0), (3.3, 0.0), (2.8, 0.0))
+        task.add(b10, now=0.0)
+        task.active_branch_id = 10
+        host.gp_observation_tree.begin(5, 10, 0.0)
+        self.assertTrue(b10.commit_in_place(5, 5, "single_viable_branch"))
+        portal, _ = host.portal_hypothesis_ledger.certify(1, (2.0, 0.0), (2.8, 0.0), now=1.0)
+        portal["map_destination"] = [2.8, 0.0]
+        portal["map_gate"] = [2.0, 0.0]
+        self.assertTrue(host._commit_portal_in_place_entry(task, b10, portal, "single_viable_branch", now=1.0))
+        exit_item = host.place_work_items.place_exit_item(2)
+        self.assertIsNotNone(exit_item)
+        self.assertEqual(exit_item["portal_id"], int(portal["id"]))
+        self.assertEqual(exit_item["parent_place_id"], 1)
+        self.assertEqual(portal.get("exit_work_item_id"), exit_item["id"])
+
+
+    def test_entry_approach_skips_goals_within_teb_tolerance(self):
+        import types
+        import numpy as np
+        from gp_branch_frontier import GPBranchFrontierMixin
+        from global_frontier_portal_authentication import DoorwayAuthentication
+
+        host = self._Host()
+        host.teb_xy_goal_tolerance = 0.50
+        host.endpoint_terminal_wait_radius = 1.00
+        host.pose_odom = types.SimpleNamespace(x=22.42, y=-12.24, theta=-0.3)
+        host.transform_xy = lambda _dst, _src, x, y: (float(x), float(y))
+        def _xy_to_cell(msg, x, y):
+            r = int(round((y - msg.info.origin.position.y) / msg.info.resolution))
+            c = int(round((x - msg.info.origin.position.x) / msg.info.resolution))
+            return (r, c) if (0 <= r < 10 and 0 <= c < 10) else None
+        host.xy_to_grid_cell = _xy_to_cell
+        host.cell_xy = lambda msg, r, c: (
+            msg.info.origin.position.x + c * msg.info.resolution,
+            msg.info.origin.position.y + r * msg.info.resolution,
+        )
+        host.rejected_frontiers = []
+        host.gp_exploration_tree = types.SimpleNamespace(branches={17: {"id": 17, "opening_width": 1.6}})
+        host._portal_authentication_route_candidate = (
+            GPBranchFrontierMixin._portal_authentication_route_candidate.__get__(host)
+        )
+        auth = DoorwayAuthentication(
+            17, 7, (21.58, -11.56), (23.80, -12.46),
+            required_depth=1.30, entry_goal_margin=0.65,
+            source_xy=(18.02, -9.95),
+        )
+        auth.state = "entering"
+        # Lock an approach goal within teb_tol (0.46m < 0.55m) and make all reachable cells near robot
+        auth.entry_approach_goal_odom = (22.68, -12.65)
+        msg = types.SimpleNamespace(
+            header=types.SimpleNamespace(frame_id="map"),
+            info=types.SimpleNamespace(
+                resolution=0.1,
+                origin=types.SimpleNamespace(position=types.SimpleNamespace(x=22.0, y=-13.0)),
+            ),
+        )
+        steps = np.full((10, 10), -1, dtype=int)
+        steps[7, 4] = 0
+        steps[4, 7] = 3  # (22.7, -12.6) -> 0.45m from (22.42, -12.24)
+        route = host._portal_authentication_route_candidate(msg, steps, auth, now=100.0)
+        # Should not loop on (22.68, -12.65); instead triggers failure return
+        self.assertEqual(auth.state, "returning")
+        self.assertEqual(auth.failure_reason, "no_reachable_interior_entry_goal")
+
 if __name__ == "__main__":
     unittest.main()

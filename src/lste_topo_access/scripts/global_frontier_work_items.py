@@ -265,6 +265,8 @@ class PlaceWorkItemLedger:
                     # room coverage; merging it into a frontier observation
                     # would let one settle the other.
                     continue
+                if item.get("kind") == "semantic_hotspot":
+                    continue
                 prior_state = item["state"]
                 overlap = support_overlap(support_cells, item.get("support_cells", ()))
                 if not self._directions_compatible(
@@ -359,7 +361,7 @@ class PlaceWorkItemLedger:
             return moved
         for item in self._items.values():
             boundary = item.get("place_boundary_xy")
-            if (item.get("state") != WORK_UNRESOLVED or item.get("kind") == "portal_entry"
+            if (item.get("state") != WORK_UNRESOLVED or item.get("kind") in ("portal_entry", "semantic_hotspot")
                     or item.get("active_attempt_id") is not None or boundary is None
                     or int(item["place_id"]) == int(place_id) or not contains(boundary)):
                 continue
@@ -511,7 +513,7 @@ class PlaceWorkItemLedger:
                 continue
             if item.get("kind") == "portal_entry":
                 continue
-            if item.get("kind") == "portal_exit":
+            if item.get("kind") in ("portal_exit", "semantic_hotspot"):
                 continue
             if item.get("x") is None or item.get("y") is None:
                 continue
@@ -741,6 +743,121 @@ class PlaceWorkItemLedger:
                 continue
             if item.get("state") == WORK_RESOLVED:
                 return item
+            active = self._active_attempt(item)
+            if active is not None:
+                self._finish_active_attempt(
+                    item, ATTEMPT_SUCCEEDED, now, reason,
+                )
+            item["state"] = WORK_RESOLVED
+            item["last_reason"] = str(reason)
+            item["updated_at"] = float(now)
+            return item
+        return None
+
+    def ensure_semantic_hotspot(
+        self, place_id, cluster_id, anchor_xy, normal_xy, weight, now=0.0,
+    ):
+        """Create or update a close-inspection WorkItem for a SUS hotspot."""
+        try:
+            place_id = int(place_id)
+            cluster_id = int(cluster_id)
+            weight = float(weight)
+        except (TypeError, ValueError):
+            return None
+        anchor = self._normalise_xy(anchor_xy)
+        normal_pt = self._normalise_xy(normal_xy)
+        normal = None
+        if normal_pt is not None:
+            nlen = math.hypot(normal_pt[0], normal_pt[1])
+            if nlen > 1e-9:
+                normal = (normal_pt[0] / nlen, normal_pt[1] / nlen)
+        if place_id <= 0 or cluster_id <= 0 or anchor is None or normal is None:
+            return None
+        for item in self._items.values():
+            if (
+                item.get("kind") == "semantic_hotspot"
+                and int(item.get("place_id", -1)) == place_id
+                and int(item.get("hotspot_cluster_id", -1)) == cluster_id
+            ):
+                if item.get("state") != WORK_UNRESOLVED:
+                    return None
+                item["anchor_xy"] = list(anchor)
+                item["normal_xy"] = list(normal)
+                item["hotspot_weight"] = weight
+                item["updated_at"] = float(now)
+                return int(item["id"])
+        item = self._new_item(
+            place_id,
+            frozenset(),
+            now,
+            xy=anchor,
+            anchor_xy=anchor,
+            normal_xy=normal,
+            reason="sus_place_semantic_hotspot",
+        )
+        item.update({
+            "kind": "semantic_hotspot",
+            "hotspot_cluster_id": cluster_id,
+            "hotspot_weight": weight,
+            "support_cell_count": 20,
+        })
+        return int(item["id"])
+
+    def prune_non_hotspot_observations(
+        self, place_id, hotspot_xys, keep_radius=3.0, now=0.0,
+        reason="sus_place_no_bbox_wi_pruned",
+    ):
+        """Resolve bare-corner frontier_observation WIs far from all hotspots."""
+        try:
+            pid = int(place_id)
+            kr = max(0.5, float(keep_radius))
+        except (TypeError, ValueError):
+            return []
+        if not hotspot_xys:
+            return []
+        pruned = []
+        for item in self._items.values():
+            if (
+                int(item.get("place_id", -1)) != pid
+                or item.get("kind") != "frontier_observation"
+                or item.get("state") != WORK_UNRESOLVED
+                or item.get("active_attempt_id") is not None
+            ):
+                continue
+            anchor = (
+                self._normalise_xy(item.get("anchor_xy"))
+                or self._normalise_xy((item.get("x"), item.get("y")))
+            )
+            if anchor is None:
+                continue
+            if any(
+                math.hypot(anchor[0] - float(hx), anchor[1] - float(hy)) <= kr
+                for hx, hy in hotspot_xys
+            ):
+                continue
+            item["state"] = WORK_RESOLVED
+            item["last_reason"] = str(reason)
+            item["updated_at"] = float(now)
+            pruned.append(int(item["id"]))
+        return pruned
+
+    def resolve_semantic_hotspot(
+        self, place_id, cluster_id, now=0.0, reason="hotspot_inspected",
+    ):
+        """Resolve a semantic_hotspot WorkItem once inspected or exhausted."""
+        try:
+            place_id = int(place_id)
+            cluster_id = int(cluster_id)
+        except (TypeError, ValueError):
+            return None
+        for item in self._items.values():
+            if (
+                item.get("kind") != "semantic_hotspot"
+                or int(item.get("place_id", -1)) != place_id
+                or int(item.get("hotspot_cluster_id", -1)) != cluster_id
+                or item.get("state") != WORK_UNRESOLVED
+            ):
+                continue
             active = self._active_attempt(item)
             if active is not None:
                 self._finish_active_attempt(

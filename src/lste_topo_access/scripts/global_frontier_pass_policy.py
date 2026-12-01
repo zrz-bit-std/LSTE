@@ -204,10 +204,19 @@ def evaluate_place_pass_policy(
     uncrossed_child_portals=(),
     pending_gp_branches=(),
     occluded_check_done=False,
+    place_sus_locked=False,
     max_ray_m=2.2,
     corridor_min_unknown_cells=30,
 ):
     """Unified PASS/SUS corridor-push vs dead-end-room fast-exit policy."""
+    if place_sus_locked:
+        return {
+            "mode": "sus_place_locked",
+            "prune_indices": (),
+            "fast_exit": False,
+            "corridor_extending": False,
+            "wall_backed_indices": (),
+        }
     state_name = str(lste_state or "").strip().upper()
     if state_name != "PASS":
         return {

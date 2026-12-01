@@ -47,11 +47,10 @@ class GlobalFrontierRosInterfacesMixin:
         )
         rospy.Subscriber(self.pose_topic, Pose2D, self.on_pose, queue_size=1)
         rospy.Subscriber(self.scan_topic, LaserScan, self.on_scan, queue_size=1)
-        if getattr(self, "gp_portal_assistance_enabled", False):
-            rospy.Subscriber(
-                rospy.get_param("~branch_camera_info_topic", "/kinect/hd/camera_info"),
-                CameraInfo, lambda msg: setattr(self, "gp_branch_camera_info", msg),
-                queue_size=1)
+        rospy.Subscriber(
+            rospy.get_param("~branch_camera_info_topic", "/kinect/hd/camera_info"),
+            CameraInfo, lambda msg: setattr(self, "gp_branch_camera_info", msg),
+            queue_size=1)
         rospy.Subscriber(self.task_topic, LsteTask, self.on_task, queue_size=1)
         rospy.Subscriber(
             self.detections_topic,

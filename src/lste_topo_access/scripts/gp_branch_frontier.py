@@ -813,10 +813,12 @@ class GPBranchFrontierMixin:
         required_depth = max(0.35, body_radius + terminal_radius)
         goal_depth = required_depth + terminal_radius + 0.10
         configured_margin = getattr(self, "portal_auth_entry_goal_margin", None)
+        teb_tol = float(getattr(self, "teb_xy_goal_tolerance", 0.0) or 0.0)
+        min_tol_margin = (teb_tol + 0.15) if teb_tol > 0.0 else 0.25
         entry_margin = (
-            max(0.25, float(configured_margin))
+            max(0.25, float(configured_margin), min_tol_margin)
             if configured_margin is not None
-            else max(0.55, terminal_radius + 0.10)
+            else max(0.55, terminal_radius + 0.10, min_tol_margin)
         )
         from global_frontier_place_portal_validation import duplicate_observation_portal
         conservative_prefilter = bool(
@@ -892,6 +894,29 @@ class GPBranchFrontierMixin:
                     finalize(task, now=now)
         branches = []
         cur_place_for_branch = getattr(self, "current_physical_place_id", None)
+        _dfs_gp = getattr(self, "place_dfs", None)
+        _dfs_stack_gp = () if _dfs_gp is None else tuple(getattr(_dfs_gp, "stack", ()) or ())
+        _defer_wide_interior_gp = False
+        if (
+            cur_place_for_branch is not None
+            and len(_dfs_stack_gp) > 1
+            and int(cur_place_for_branch) in getattr(self, "place_sus_locked", ())
+        ):
+            _hs_mem = getattr(self, "semantic_hotspots", None)
+            _wi_led = getattr(self, "place_work_items", None)
+            _has_hs_wi = False
+            if _wi_led is not None and callable(getattr(_wi_led, "snapshot", None)):
+                _has_hs_wi = any(
+                    w.get("kind") == "semantic_hotspot"
+                    and int(w.get("place_id", -1)) == int(cur_place_for_branch)
+                    and w.get("state") == "unresolved"
+                    for w in _wi_led.snapshot()
+                )
+            _has_hs_cl = bool(
+                _hs_mem is not None
+                and _hs_mem.uninspected_clusters(int(cur_place_for_branch), min_hits=2)
+            )
+            _defer_wide_interior_gp = _has_hs_wi or _has_hs_cl
         for branch_id in node.get("branch_ids", ()):
             branch = tree.branches.get(branch_id)
             if (branch is None or branch.get("state") in (
@@ -917,6 +942,11 @@ class GPBranchFrontierMixin:
                     self.publish_status("portal_authentication_waiting_measured_section",
                         node_id=int(node_id), branch_id=int(branch_id))
                 continue
+            if _defer_wide_interior_gp and float(measured_geometry[0]) > 2.8:
+                existing_auth = task.branches.get(int(branch_id))
+                if existing_auth is None or existing_auth.state == "pending":
+                    task.withdraw_pending(branch_id, now=now)
+                    continue
             gate = branch_gate_xy(branch)
             if gate is None or branch.get("authentication_state") in (
                     "completed", "failed"):
@@ -1949,12 +1979,26 @@ class GPBranchFrontierMixin:
                 minimum_depth = float(auth.required_depth) + max(
                     0.1, float(auth.entry_goal_margin) - 0.05,
                 )
+                raw_teb_tol = getattr(self, "teb_xy_goal_tolerance", None)
+                teb_tol = None if raw_teb_tol is None else float(raw_teb_tol)
+                pose_for_tol = getattr(self, "pose_odom", None)
+                current_xy_tol = (
+                    None if (pose_for_tol is None or teb_tol is None)
+                    else self.transform_xy(frame, "odom", float(pose_for_tol.x), float(pose_for_tol.y))
+                )
+                def _within_teb_tol(xy):
+                    if current_xy_tol is None or xy is None or teb_tol is None:
+                        return False
+                    return math.hypot(
+                        float(xy[0]) - float(current_xy_tol[0]),
+                        float(xy[1]) - float(current_xy_tol[1]),
+                    ) <= teb_tol + 0.05
                 if gate_map is not None and destination_map is not None:
                     locked_approach_odom = getattr(auth, "entry_approach_goal_odom", None)
                     locked_approach = reproject_locked_entry_goal(
                         self.transform_xy, frame, locked_approach_odom,
                     )
-                    if _goal_rejected(locked_approach):
+                    if _goal_rejected(locked_approach) or _within_teb_tol(locked_approach):
                         auth.entry_approach_goal_odom = None
                         locked_approach = None
                     locked_cell = (None if locked_approach is None else
@@ -2012,26 +2056,27 @@ class GPBranchFrontierMixin:
                             extended_cell is not None
                             and steps[extended_cell] >= 0
                             and not _goal_rejected(extended_goal)
+                            and not _within_teb_tol(extended_goal)
                         ):
                             cell = extended_cell
                             fallback_goal = extended_goal
                         else:
                             # Use the reachable map cell to anchor Navfn, while
                             # asking the local point-cloud planner for one small
-                            # collision-checked step into the already-open portal.
+                            # collision-checked step beyond TEB goal tolerance.
                             extruded_goal = advance_goal_along_portal_axis(
                                 anchor_goal, gate_map, destination_map, 0.25,
                             )
-                            if not _goal_rejected(extruded_goal):
+                            if not _goal_rejected(extruded_goal) and not _within_teb_tol(extruded_goal):
                                 cell = anchor_cell
                                 fallback_goal = extruded_goal
-                            elif not _goal_rejected(anchor_goal):
+                            elif not _goal_rejected(anchor_goal) and not _within_teb_tol(anchor_goal):
                                 cell = anchor_cell
                                 fallback_goal = anchor_goal
                             else:
                                 keep_idx = [
                                     i for i in range(len(points))
-                                    if not _goal_rejected(points[i])
+                                    if not _goal_rejected(points[i]) and not _within_teb_tol(points[i])
                                 ]
                                 if keep_idx:
                                     sub_pts = points[keep_idx]
@@ -2042,18 +2087,18 @@ class GPBranchFrontierMixin:
                                         orig_idx = keep_idx[sub_sel]
                                         cell = int(reachable[orig_idx, 0]), int(reachable[orig_idx, 1])
                                         fallback_goal = points[orig_idx]
-                                if fallback_goal is None:
-                                    auth.entry_approach_goal_odom = None
-                                    return None
-                        goal_odom_locked = self.transform_xy("odom", frame, *fallback_goal)
-                        if goal_odom_locked is not None:
-                            auth.entry_approach_goal_odom = tuple(float(v) for v in goal_odom_locked)
-                        self.active_portal_authentication_entry_approach = True
-                        self.publish_status(
-                            "portal_authentication_entry_approach_selected",
-                            node_id=int(auth.node_id), branch_id=int(auth.branch_id),
-                            goal=[round(float(v), 3) for v in fallback_goal],
-                        )
+                        if fallback_goal is None:
+                            auth.entry_approach_goal_odom = None
+                        else:
+                            goal_odom_locked = self.transform_xy("odom", frame, *fallback_goal)
+                            if goal_odom_locked is not None:
+                                auth.entry_approach_goal_odom = tuple(float(v) for v in goal_odom_locked)
+                            self.active_portal_authentication_entry_approach = True
+                            self.publish_status(
+                                "portal_authentication_entry_approach_selected",
+                                node_id=int(auth.node_id), branch_id=int(auth.branch_id),
+                                goal=[round(float(v), 3) for v in fallback_goal],
+                            )
                 if fallback_goal is None:
                     stamp = getattr(message.header, "stamp", None)
                     auth._event("doorway_interior_plan_unavailable",

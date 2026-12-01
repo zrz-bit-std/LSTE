@@ -376,7 +376,7 @@ class GlobalFrontierCandidateWorkItemMixin:
                     path_distance=path_distance,
                     score_path_distance=path_distance,
                     work_item_id=item_id,
-                    work_item_match="rehydrated_work_item",
+                    work_item_match=("semantic_hotspot" if item_kind == "semantic_hotspot" else "rehydrated_work_item"),
                     work_item_support_cells=int(item.get("support_cell_count", 0)),
                     work_item_normal_xy=normal,
                     viewpoint_retry=retry,
@@ -556,7 +556,7 @@ class GlobalFrontierCandidateWorkItemMixin:
                             path_distance=path_distance,
                             score_path_distance=path_distance,
                             work_item_id=item_id,
-                            work_item_match="rehydrated_work_item",
+                            work_item_match=("semantic_hotspot" if item_kind == "semantic_hotspot" else "rehydrated_work_item"),
                             work_item_support_cells=int(
                                 item.get("support_cell_count", 0)
                             ),
@@ -565,9 +565,7 @@ class GlobalFrontierCandidateWorkItemMixin:
                             graph_action=(
                                 "retry_viewpoint" if retry else "observe_local_work"
                             ),
-                            graph_action_reason=(
-                                "durable_work_item_rehydrated_reachable_same_place"
-                            ),
+                            graph_action_reason=("sus_place_semantic_hotspot_inspection" if item_kind == "semantic_hotspot" else "durable_work_item_rehydrated_reachable_same_place"),
                         )
                         admit = getattr(self, "_candidate_region_pool", None)
                         if callable(admit):
@@ -640,7 +638,7 @@ class GlobalFrontierCandidateWorkItemMixin:
                         path_distance=path_distance,
                         score_path_distance=path_distance,
                         work_item_id=item_id,
-                        work_item_match="rehydrated_work_item",
+                        work_item_match=("semantic_hotspot" if item_kind == "semantic_hotspot" else "rehydrated_work_item"),
                         work_item_support_cells=int(item.get("support_cell_count", 0)),
                         work_item_normal_xy=normal,
                         viewpoint_retry=retry,

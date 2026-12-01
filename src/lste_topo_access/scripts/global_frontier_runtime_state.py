@@ -17,6 +17,7 @@ from global_frontier_completion_recovery import GraphCompletionStateMachine
 from global_frontier_portal_belief import PortalHypothesisLedger
 from global_frontier_route_history import ReachedRouteHistory
 from global_frontier_semantic_belief import SemanticPlaceBelief
+from global_frontier_semantic_hotspots import SemanticHotspotMemory
 from global_frontier_target_belief import TargetBeliefLedger
 from global_frontier_target_observation_work import TargetObservationWorkLedger
 from global_frontier_portal_probe_ledger import PortalProbeLedger
@@ -156,6 +157,8 @@ class GlobalFrontierRuntimeStateMixin:
         self.place_pass_since = {}
         self.place_pass_occluded_checked = set()
         self.place_pass_exited = set()
+        self.place_sus_locked = set()
+        self.semantic_hotspots = SemanticHotspotMemory()
         # Target evidence has a stricter identity than generic scene labels:
         # it is bound to the task epoch and may later be attached to a
         # WorkItem/Portal bearing received from Goal Manager.
