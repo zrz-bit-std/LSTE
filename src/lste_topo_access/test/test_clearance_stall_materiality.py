@@ -122,5 +122,10 @@ class PluginRuleContractTest(unittest.TestCase):
         self.assertIn("persistent_start_pose_clearance_margin", self.source)
 
 
+    def test_in_place_turn_is_released_above_turn_min_clearance(self):
+        self.assertIn("valid_in_place_turn", self.source)
+        self.assertIn("persistent_start_pose_turn_min_clearance", self.source)
+        self.assertIn("persistent_start_pose_turn_min_angular", self.source)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -38,6 +38,8 @@ PersistentTebLocalPlanner::PersistentTebLocalPlanner()
       costmap_ros_(nullptr),
       start_pose_clearance_threshold_(0.52),
       start_pose_clearance_margin_(0.05),
+      start_pose_turn_min_clearance_(0.34),
+      start_pose_turn_min_angular_(0.12),
       clearance_escape_enabled_(true),
       clearance_escape_trigger_cycles_(40),
       clearance_escape_max_cycles_(400),
@@ -151,6 +153,14 @@ void PersistentTebLocalPlanner::initialize(
         std::max(0.0, start_pose_clearance_margin_);
     // Clearance escape is a bounded, forward-only manoeuvre.  All limits are
     // parameters so a run can disable it without rebuilding.
+    ros::param::param("/move_base/persistent_start_pose_turn_min_clearance",
+                      start_pose_turn_min_clearance_, 0.34);
+    start_pose_turn_min_clearance_ =
+        std::max(0.0, start_pose_turn_min_clearance_);
+    ros::param::param("/move_base/persistent_start_pose_turn_min_angular",
+                      start_pose_turn_min_angular_, 0.12);
+    start_pose_turn_min_angular_ =
+        std::max(0.01, start_pose_turn_min_angular_);
     ros::param::param("/move_base/persistent_clearance_escape",
                       clearance_escape_enabled_, true);
     ros::param::param("/move_base/persistent_clearance_escape_trigger_cycles",
@@ -735,7 +745,12 @@ bool PersistentTebLocalPlanner::computeVelocityCommands(
   const bool clearance_material =
       measured_clearance <
       start_pose_clearance_threshold_ - start_pose_clearance_margin_;
-  if (cmd_vel.linear.x <= 0.001 && clearance_deficient) {
+  const bool valid_in_place_turn =
+      cmd_vel.linear.x >= -0.001 &&
+      std::abs(cmd_vel.angular.z) >= start_pose_turn_min_angular_ &&
+      measured_clearance >= start_pose_turn_min_clearance_;
+  if (cmd_vel.linear.x <= 0.001 && clearance_deficient &&
+      !valid_in_place_turn) {
     cmd_vel = geometry_msgs::Twist();
     ++infeasible_cycle_count_;
     // The trigger must fit inside one route's life.  move_base fails a route

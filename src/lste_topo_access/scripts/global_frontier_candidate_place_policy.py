@@ -9,6 +9,8 @@ from global_frontier_portal_certification import (
     certified_route_place_transitions,
     portal_certification_window,
 )
+import math
+
 from global_frontier_topology import place_action_tier, route_place_hops
 
 
@@ -77,18 +79,40 @@ class GlobalFrontierCandidatePlacePolicyMixin:
                 **self._portal_wall_support_kwargs(request.message, components)
             )
             place_hops = len(transitions)
-            for transition in transitions:
+            for index, transition in enumerate(transitions):
                 gate_xy = self.cell_xy(
                     request.message, *transition.portal_cell,
                 )
                 destination_xy = self.cell_xy(
                     request.message, *transition.destination_cell,
                 )
-                if self.sealed_portal_reentry(
+                candidate_source = (
+                    getattr(context, "source_place_id", None)
+                    if index == 0
+                    else None
+                )
+                candidate_destination = self._resolve_transition_destination_place_id(
+                    request,
+                    candidate_source,
                     gate_xy,
                     destination_xy,
-                    map_to_physical_xy=request.map_to_physical_xy,
-                ) is not None:
+                    transition,
+                )
+                try:
+                    sealed_region = self.sealed_portal_reentry(
+                        gate_xy,
+                        destination_xy,
+                        map_to_physical_xy=request.map_to_physical_xy,
+                        candidate_source_place_id=candidate_source,
+                        candidate_destination_place_id=candidate_destination,
+                    )
+                except TypeError:
+                    sealed_region = self.sealed_portal_reentry(
+                        gate_xy,
+                        destination_xy,
+                        map_to_physical_xy=request.map_to_physical_xy,
+                    )
+                if sealed_region is not None:
                     return None
             if transitions:
                 portal_gate_xy = self.cell_xy(
@@ -142,3 +166,81 @@ class GlobalFrontierCandidatePlacePolicyMixin:
             None if action_tier is None
             else (action_tier, place_hops, portal_gate_xy, structural_probe)
         )
+
+    def _resolve_transition_destination_place_id(
+        self, request, candidate_source, gate_xy, destination_xy, transition,
+    ):
+        """Resolve durable destination Place ID for a transition doorway."""
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        snapshot = getattr(ledger, "snapshot", None)
+        if (
+            callable(snapshot)
+            and candidate_source is not None
+            and gate_xy is not None
+        ):
+            map_to_physical = getattr(request, "map_to_physical_xy", None)
+            phys_gate = (
+                map_to_physical(gate_xy[0], gate_xy[1])
+                if callable(map_to_physical)
+                else gate_xy
+            )
+            try:
+                match_radius = float(getattr(ledger, "match_radius", 0.30) or 0.30) * 2.0
+            except (TypeError, ValueError):
+                match_radius = 0.60
+            best_dist = float("inf")
+            best_dest = None
+            for record in snapshot() or ():
+                if not isinstance(record, dict):
+                    continue
+                try:
+                    if int(record.get("source_place_id", -1)) != int(candidate_source):
+                        continue
+                except (TypeError, ValueError):
+                    continue
+                dest = record.get("destination_place_id")
+                if dest is None:
+                    continue
+                rec_gate = record.get("physical_gate") or record.get("map_gate")
+                ref_gate = phys_gate if record.get("physical_gate") is not None else gate_xy
+                if rec_gate is None or ref_gate is None:
+                    continue
+                try:
+                    d = math.hypot(
+                        float(rec_gate[0]) - float(ref_gate[0]),
+                        float(rec_gate[1]) - float(ref_gate[1]),
+                    )
+                except (IndexError, TypeError, ValueError):
+                    continue
+                if d <= match_radius and d < best_dist:
+                    best_dist = d
+                    try:
+                        best_dest = int(dest)
+                    except (TypeError, ValueError):
+                        best_dest = None
+            if best_dest is not None:
+                return best_dest
+        memory = getattr(self, "region_memory", None)
+        tier_fn = getattr(memory, "candidate_tier", None)
+        if callable(tier_fn) and destination_xy is not None:
+            map_to_physical = getattr(request, "map_to_physical_xy", None)
+            phys_dest = (
+                map_to_physical(destination_xy[0], destination_xy[1])
+                if callable(map_to_physical)
+                else None
+            )
+            try:
+                _tier, region = tier_fn(
+                    destination_xy[0],
+                    destination_xy[1],
+                    getattr(request, "now", 0.0),
+                    physical_xy=phys_dest,
+                )
+            except TypeError:
+                region = None
+            if isinstance(region, dict) and region.get("id") is not None:
+                try:
+                    return int(region["id"])
+                except (TypeError, ValueError):
+                    return None
+        return None

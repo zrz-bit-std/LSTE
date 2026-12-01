@@ -140,6 +140,8 @@ class PersistentTebLocalPlanner : public nav_core::BaseLocalPlanner {
   // A deficit smaller than this is inside the costmap quantisation noise and
   // is reported as a plain zero-translation stop, not as a clearance stall.
   double start_pose_clearance_margin_;
+  double start_pose_turn_min_clearance_;
+  double start_pose_turn_min_angular_;
   // Bounded clearance escape (see clearanceEscapeCommand).
   bool clearance_escape_enabled_;
   int clearance_escape_trigger_cycles_;

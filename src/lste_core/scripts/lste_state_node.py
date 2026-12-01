@@ -54,6 +54,7 @@ class StateNode:
         # a few dropped frames pass without promoting a transient false hit.
         self.lock_enter_total = float(gp("~lock_total_enter", 0.6))
         self.lock_enter_target = float(gp("~lock_target_enter", 0.6))
+        self.lock_direct_target_enter = float(gp("~lock_direct_target_enter", 0.65))
         self.lock_enter_frames = int(gp("~lock_enter_frames", 2))
         self.lock_enter_min_hits = max(
             1,
@@ -65,6 +66,7 @@ class StateNode:
 
         self.lock_exit_total = float(gp("~lock_total_exit", 0.60))
         self.lock_exit_target = float(gp("~lock_target_exit", 0.60))
+        self.lock_direct_target_exit = float(gp("~lock_direct_target_exit", 0.50))
         self.lock_exit_unstable = int(gp("~lock_exit_unstable_frames", 5))
 
         self.susp_window = int(gp("~suspicious_window", 10))
@@ -250,15 +252,35 @@ class StateNode:
         self.maybe_publish(now, prev_state, prev_subtype)
 
     # ---- Helpers for locked / suspicious / exhausted ----
+    def _sample_supports_lock_enter(self, sample: ScoreSample) -> bool:
+        return bool(
+            sample.detected
+            and (
+                (
+                    sample.s_total >= self.lock_enter_total
+                    and sample.s_target >= self.lock_enter_target
+                )
+                or sample.s_target >= self.lock_direct_target_enter
+            )
+        )
+
+    def _sample_supports_lock_exit(self, sample: ScoreSample) -> bool:
+        return bool(
+            sample.detected
+            and (
+                (
+                    sample.s_total >= self.lock_exit_total
+                    and sample.s_target >= self.lock_exit_target
+                )
+                or sample.s_target >= self.lock_direct_target_exit
+            )
+        )
+
     def handle_locked(self, sample: ScoreSample) -> bool:
         """Return True if we should remain in or enter LOCKED."""
         # Already locked: check exit conditions
         if self.current_state == STATE_LOCKED:
-            if (
-                sample.s_total >= self.lock_exit_total
-                and sample.s_target >= self.lock_exit_target
-                and sample.detected
-            ):
+            if self._sample_supports_lock_exit(sample):
                 self.locked_unstable_count = 0
                 return True
             self.locked_unstable_count += 1
@@ -271,9 +293,7 @@ class StateNode:
             return False
         recent = list(self.lock_samples)
         confirmed_hits = sum(
-            s.s_total >= self.lock_enter_total
-            and s.s_target >= self.lock_enter_target
-            and s.detected
+            self._sample_supports_lock_enter(s)
             for s in recent
         )
         if confirmed_hits < self.lock_enter_min_hits:

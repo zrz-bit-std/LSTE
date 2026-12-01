@@ -131,5 +131,99 @@ class TargetConfirmationPolicyTest(unittest.TestCase):
         )
 
 
+    def test_close_pass_confirms_with_unlagged_camera_rays(self):
+        import math
+        from target_ray_hypothesis import estimate_target_point
+
+        target_xy = (45.88, 23.66)
+        poses = [
+            (43.78, 21.37),
+            (44.00, 21.42),
+            (44.35, 21.49),
+            (44.48, 21.53),
+            (44.82, 21.63),
+            (44.93, 21.67),
+        ]
+        scores = [0.72, 0.25, 0.36, 0.90, 0.44, 0.78]
+
+        class PassManager(ConfirmationManager):
+            def __init__(self):
+                super().__init__()
+                self.target_candidate_hits = 0
+                self.target_ray_history = []
+                self.target_follow_confirm_hits = 2
+                self.target_follow_min_score = 0.20
+                self.target_follow_min_box_size = 0.01
+                self.target_done_min_score = 0.40
+                self.target_candidate_last_seen = None
+                self.target_last_seen = None
+                self.target_last_detection_stamp = None
+                self.target_candidate_source_stamp = None
+                self.target_candidate_anchor_cx = None
+                self.target_candidate_anchor_cy = None
+                self.target_candidate_viewpoint_anchor_odom = None
+                self.target_candidate_viewpoint_anchor_yaw = None
+                self.target_candidate_viewpoint_translation = 0.0
+                self.target_candidate_viewpoint_yaw_delta = 0.0
+                self.target_candidate_viewpoint_diverse = False
+                self.target_candidate_score_sum = 0.0
+                self.target_observation_epoch = 0
+                self.target_blocked = False
+                self.target_track_label = ""
+                self.target_track_sequence = 0
+                self.target_track_id = ""
+                self.current_task_id = "real_lab"
+                self.target_candidate_room_claim_requested = False
+                self.target_observation_gate = None
+                self.target_approach_transaction = None
+                self.target_filtered_cx = None
+                self.target_filtered_cy = None
+                self.target_filtered_heading = None
+                self.target_last_heading = None
+                self.target_last_heading_source_stamp = None
+                self.target_last_observation_odom = None
+                self.target_hypothesis_xy = None
+                self.target_hypothesis_residual = None
+                self.target_hypothesis_ray_count = 0
+                self.latest_pose = SimpleNamespace(x=poses[0][0], y=poses[0][1], theta=0.2)
+
+            @staticmethod
+            def clone_detection(det):
+                return SimpleNamespace(**vars(det))
+
+            def det_origin_world(self, _stamp=None):
+                return (float(self.latest_pose.x), float(self.latest_pose.y))
+
+            def det_heading_world(self, det, _stamp=None):
+                base_angle = math.atan2(
+                    target_xy[1] - float(self.latest_pose.y),
+                    target_xy[0] - float(self.latest_pose.x),
+                )
+                return base_angle + (0.5 - float(det.cx)) * 0.8
+
+        manager = PassManager()
+        for idx, ((px, py), sc) in enumerate(zip(poses, scores), start=1):
+            manager.latest_pose = SimpleNamespace(x=px, y=py, theta=0.25)
+            det = SimpleNamespace(
+                label="yellow cup", score=sc, w=0.03, h=0.03, cx=0.5, cy=0.5,
+            )
+            msg = SimpleNamespace(
+                header=SimpleNamespace(
+                    stamp=SimpleNamespace(secs=1510 + idx, nsecs=0, to_sec=lambda s=1510 + idx: float(s)), seq=idx
+                )
+            )
+            ev = detection_policy._record_candidate(
+                manager, msg, det, sc, 0.03, float(idx) * 0.5,
+            )
+            self.assertIsNotNone(ev)
+            self.assertTrue(detection_policy._update_target_heading(manager, ev))
+            _apply_confirmation_policy(manager, ev)
+
+        estimate = estimate_target_point(manager.target_ray_history)
+        self.assertIsNotNone(estimate)
+        self.assertLess(math.hypot(estimate.point_xy[0] - target_xy[0],
+                                   estimate.point_xy[1] - target_xy[1]), 0.1)
+        self.assertTrue(manager.target_follow_confirmed)
+
 if __name__ == "__main__":
     unittest.main()

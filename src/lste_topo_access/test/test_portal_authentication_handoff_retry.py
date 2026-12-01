@@ -273,6 +273,60 @@ class FinishBranchRetryTest(unittest.TestCase):
         self.assertEqual(task.branches[13].state, "failed")
 
 
+
+    def test_navigation_route_failed_is_retryable_and_preserves_observing_room(self):
+        from gp_observation_tree import JunctionObservationTree
+
+        host, task, auth = _failed_branch(limit=2)
+        auth.failure_reason = "navigation_route_failed:controller_stall_no_physical_progress"
+        obs = JunctionObservationTree()
+        obs.begin(6, 13, 0.0)
+        obs.observe(6, 13, [{"label": "desk", "score": 0.9}], 10.0)
+        host.gp_observation_tree = obs
+
+        self.assertEqual(
+            host.portal_authentication_retry_reason(auth, {"authentication_retry_count": 0}),
+            "navigation_route_failed:controller_stall_no_physical_progress",
+        )
+        host.finish_portal_authentication_branch(now=100.0)
+        self.assertEqual(host.rejected, [])
+        self.assertEqual(obs.junctions[6]["rooms"][13]["state"], "observing")
+        self.assertEqual(host.gp_exploration_tree.branches[13]["authentication_retry_count"], 1)
+
+    def test_doorway_verdict_failures_are_not_retryable(self):
+        host = Harness(limit=2)
+        for reason in ("visited_entry_side_of_current_place", "no_frontier_inside_doorway"):
+            branch = SimpleNamespace(failure_reason=reason)
+            self.assertIsNone(
+                host.portal_authentication_retry_reason(
+                    branch, {"authentication_retry_count": 0}
+                )
+            )
+
+    def test_exhausted_return_failure_preserves_observed_room_semantics(self):
+        from gp_observation_tree import JunctionObservationTree
+
+        host, task, auth = _failed_branch(limit=2)
+        auth.inside_xy = (1.5, 0.0)
+        auth.failure_reason = "navigation_route_failed:controller_stall_no_physical_progress"
+        host.gp_exploration_tree.branches[13]["authentication_retry_count"] = 2
+        obs = JunctionObservationTree()
+        obs.begin(6, 13, 0.0)
+        obs.observe(6, 13, [{"label": "desk", "score": 0.85}, {"label": "chair", "score": 0.80}], 10.0)
+        host.gp_observation_tree = obs
+
+        host.finish_portal_authentication_branch(now=120.0)
+        self.assertEqual(host.rejected, [])
+        room = obs.junctions[6]["rooms"][13]
+        self.assertFalse(room["invalidated"])
+        self.assertFalse(room["exploration_suppressed"])
+        self.assertGreater(room["semantic_score"], 0.0)
+        self.assertEqual(
+            host.gp_exploration_tree.branches[13]["authentication_state"],
+            "completed_after_return_failure",
+        )
+
+
 class GateIntegrationTest(unittest.TestCase):
     """The frontier-level gate, replayed as the 231045 timeline."""
 

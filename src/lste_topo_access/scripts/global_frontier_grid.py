@@ -13,6 +13,13 @@ import math
 
 import numpy as np
 
+try:
+    import cv2
+except ImportError:
+    cv2 = None
+
+_INFLATE_KERNELS = {}
+
 
 def conservative_clearance_cells(clearance_m, resolution):
     """Convert a physical centre-clearance contract to grid cells.
@@ -34,10 +41,32 @@ def conservative_clearance_cells(clearance_m, resolution):
     return max(1, int(math.ceil(clearance_m / resolution)))
 
 
+def _circular_kernel(cells):
+    kernel = _INFLATE_KERNELS.get(cells)
+    if kernel is None:
+        axis = np.arange(-cells, cells + 1, dtype=np.int32)
+        yy, xx = np.meshgrid(axis, axis, indexing="ij")
+        kernel = ((yy * yy + xx * xx) <= cells * cells).astype(np.uint8)
+        _INFLATE_KERNELS[cells] = kernel
+    return kernel
+
+
 def inflate(occupied, cells):
     """Return ``occupied`` dilated by a circular radius in grid cells."""
-    inflated = occupied.copy()
-    rows, cols = occupied.shape
+    occ = np.asarray(occupied, dtype=bool)
+    cells = int(cells)
+    if occ.size == 0 or cells <= 0:
+        return occ.copy()
+    if cv2 is not None:
+        kernel = _circular_kernel(cells)
+        return cv2.dilate(
+            occ.astype(np.uint8, copy=False),
+            kernel,
+            borderType=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        ).astype(bool)
+    inflated = occ.copy()
+    rows, cols = occ.shape
     for delta_row in range(-cells, cells + 1):
         for delta_col in range(-cells, cells + 1):
             if delta_row * delta_row + delta_col * delta_col > cells * cells:
@@ -53,7 +82,7 @@ def inflate(occupied, cells):
             inflated[
                 target_row_start:target_row_stop,
                 target_col_start:target_col_stop,
-            ] |= occupied[
+            ] |= occ[
                 source_row_start:source_row_stop,
                 source_col_start:source_col_stop,
             ]
@@ -85,28 +114,42 @@ def nearest_seed(free, row, col, limit):
 
 def bfs(free, seed, should_abort=None):
     """Return a four-connected shortest-path field, or ``None`` if invalidated."""
-    steps = np.full(free.shape, -1, dtype=np.int32)
-    queue = collections.deque([seed])
-    steps[seed] = 0
-    rows, cols = free.shape
-    visited = 0
-    while queue:
-        if should_abort is not None and visited % 2048 == 0 and should_abort():
-            return None
-        row, col = queue.popleft()
-        visited += 1
-        next_step = steps[row, col] + 1
-        for delta_row, delta_col in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            next_row, next_col = row + delta_row, col + delta_col
-            if (
-                0 <= next_row < rows
-                and 0 <= next_col < cols
-                and free[next_row, next_col]
-                and steps[next_row, next_col] < 0
-            ):
-                steps[next_row, next_col] = next_step
-                queue.append((next_row, next_col))
-    return steps
+    free_arr = np.asarray(free, dtype=bool)
+    rows, cols = free_arr.shape
+    sr, sc = int(seed[0]), int(seed[1])
+    if should_abort is not None and should_abort():
+        return None
+    unvisited = np.zeros((rows + 2, cols + 2), dtype=bool)
+    unvisited[1:-1, 1:-1] = free_arr
+    unvisited[sr + 1, sc + 1] = False
+    steps_pad = np.full((rows + 2, cols + 2), -1, dtype=np.int32)
+    steps_pad[sr + 1, sc + 1] = 0
+    unvisited_flat = unvisited.ravel()
+    steps_flat = steps_pad.ravel()
+    stride = cols + 2
+    frontier = np.array([(sr + 1) * stride + (sc + 1)], dtype=np.int32)
+    step = 0
+    visited = 1
+    next_abort_check = 2048
+    while frontier.size:
+        if should_abort is not None and visited >= next_abort_check:
+            if should_abort():
+                return None
+            next_abort_check = ((visited // 2048) + 1) * 2048
+        step += 1
+        parts = []
+        for offset in (stride, -stride, 1, -1):
+            cand = frontier + offset
+            mask = unvisited_flat[cand]
+            if mask.any():
+                parts.append(cand[mask])
+        if not parts:
+            break
+        frontier = parts[0] if len(parts) == 1 else np.unique(np.concatenate(parts))
+        unvisited_flat[frontier] = False
+        steps_flat[frontier] = step
+        visited += int(frontier.size)
+    return steps_pad[1:-1, 1:-1].copy()
 
 
 def frontier_mask(free, unknown):

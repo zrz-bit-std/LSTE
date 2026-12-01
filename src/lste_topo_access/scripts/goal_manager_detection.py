@@ -378,12 +378,17 @@ def _update_target_heading(manager, evidence):
             )
         if observation_origin is not None:
             manager.target_last_observation_odom = observation_origin
+            ray_heading = (
+                raw_heading
+                if raw_heading is not None
+                else manager.target_last_heading
+            )
             rays = list(getattr(manager, "target_ray_history", []))
             rays.append((
                 manager.target_last_observation_odom,
                 (
-                    math.cos(float(manager.target_last_heading)),
-                    math.sin(float(manager.target_last_heading)),
+                    math.cos(float(ray_heading)),
+                    math.sin(float(ray_heading)),
                 ),
             ))
             manager.target_ray_history = rays[-6:]

@@ -916,6 +916,7 @@ class GlobalFrontierPortalAuthenticationMixin:
     AUTH_RETRYABLE_REASONS = (
         "authentication_physical_stall:",
         "authentication_handoff_stall:",
+        "navigation_route_failed:",
         "return_unrecoverable",
         "zero_information_dead_end",
     )
@@ -1043,10 +1044,32 @@ class GlobalFrontierPortalAuthenticationMixin:
                                 source_place_id=portal.get("source_place_id"),
                             )
             observation_tree = getattr(self, "gp_observation_tree", None)
+            obs_room = None
             if observation_tree is not None:
+                obs_junction = observation_tree.junctions.get(int(task.node_id))
+                if isinstance(obs_junction, dict):
+                    obs_room = (obs_junction.get("rooms") or {}).get(
+                        int(branch.branch_id)
+                    )
+            if branch.state == "failed":
+                retry_failure = self.portal_authentication_retry_reason(
+                    branch, tree_branch)
+            exec_failure = any(
+                str(getattr(branch, "failure_reason", "") or "").startswith(prefix)
+                for prefix in self.AUTH_RETRYABLE_REASONS
+            )
+            preserve_observed_room = bool(
+                branch.state == "failed"
+                and retry_failure is None
+                and exec_failure
+                and getattr(branch, "inside_xy", None) is not None
+                and isinstance(obs_room, dict)
+                and bool(obs_room.get("frames"))
+            )
+            if observation_tree is not None and retry_failure is None:
                 room = observation_tree.finish_room(
                     task.node_id, branch.branch_id,
-                    valid=(branch.state == "completed"),
+                    valid=(branch.state == "completed" or preserve_observed_room),
                 )
                 if room is not None:
                     if destination_region is not None:
@@ -1072,11 +1095,17 @@ class GlobalFrontierPortalAuthenticationMixin:
                 # A manoeuvre that failed to *execute* keeps its doorway
                 # identity and is retried a bounded number of times.  A verdict
                 # about the doorway itself is rejected immediately.
-                retry_failure = self.portal_authentication_retry_reason(
-                    branch, tree_branch)
                 if retry_failure is None:
-                    tree.reject_branch_authentication(branch.branch_id,
-                                                      branch.failure_reason)
+                    if preserve_observed_room:
+                        tree_branch["state"] = "authenticated"
+                        tree_branch["authentication_state"] = (
+                            "completed_after_return_failure"
+                        )
+                        if portal is not None:
+                            portal["gp_authentication_state"] = "completed"
+                    else:
+                        tree.reject_branch_authentication(branch.branch_id,
+                                                          branch.failure_reason)
                 else:
                     try:
                         tree_branch["authentication_retry_count"] = int(
