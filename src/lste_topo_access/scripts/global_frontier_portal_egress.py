@@ -1333,9 +1333,15 @@ class GlobalFrontierPortalEgressMixin:
             if not isinstance(preferred_record, dict)
             else str(preferred_record.get("last_phase", "")).strip().lower()
         )
+        preferred_obs_source = (
+            ""
+            if not isinstance(preferred_record, dict)
+            else str(preferred_record.get("observation_source", "")).strip().lower()
+        )
         source_phase_ready = (
             preferred_state == "source_arrived"
             and preferred_last_phase not in ("destination",)
+            and preferred_obs_source != "exit_reverse"
         )
         if source_phase_ready and not any(
             int(record.get("id", -1)) == preferred_probe_id
@@ -1459,6 +1465,12 @@ class GlobalFrontierPortalEgressMixin:
                 continue
             normal = normal[0] / normal_length, normal[1] / normal_length
             destination_view = record.get("state") == "source_arrived"
+            if (
+                destination_view
+                and str(record.get("observation_source", "")).strip().lower() == "exit_reverse"
+            ):
+                rejection_reasons["exit_reverse_destination_view_forbidden"] += 1
+                continue
             if destination_view:
                 # ``last_viewpoint_xy`` is durable physical/odom evidence,
                 # while the ladder below is projected into this map.  The

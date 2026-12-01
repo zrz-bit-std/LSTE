@@ -443,6 +443,18 @@ class GlobalFrontierPortalProbeLifecycleMixin:
         ledger = getattr(self, "portal_probe_ledger", None)
         if probe_id is None or ledger is None:
             return None
+        # An exit_reverse probe observes an already-crossed exit doorway from
+        # the source side only; settling it directly as "observed" keeps the
+        # robot on the source side so durable Portal egress can execute the
+        # crossing cleanly without a Phase-2 destination view crossing the gate
+        # or minting a duplicate unbound Portal.
+        existing = ledger.get(probe_id)
+        if (
+            isinstance(existing, dict)
+            and str(existing.get("observation_source", "")).strip().lower() == "exit_reverse"
+            and str(result or "").strip().lower() == "source_arrived"
+        ):
+            result = "observed"
         record = ledger.finish(probe_id, result, now=now, reason=reason)
         if record is not None:
             phase = str(
@@ -510,6 +522,10 @@ class GlobalFrontierPortalProbeLifecycleMixin:
         contract; it is not treated as the robot having crossed the gate.
         """
         if not isinstance(record, dict):
+            return None
+        # exit_reverse observes an already-crossed exit doorway and must never
+        # certify a duplicate unbound Portal hypothesis.
+        if str(record.get("observation_source", "")).strip().lower() == "exit_reverse":
             return None
         hypothesis_ledger = getattr(self, "portal_hypothesis_ledger", None)
         probe_ledger = getattr(self, "portal_probe_ledger", None)
