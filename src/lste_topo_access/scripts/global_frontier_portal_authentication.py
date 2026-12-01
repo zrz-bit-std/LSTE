@@ -102,6 +102,8 @@ class DoorwayAuthentication:
     # Stamped by the frontier when the robot reaches the inside point; the
     # room-view dwell is measured from here.
     inside_since: float = None
+    committed_in_place: bool = False
+    commit_in_place_reason: object = None
 
     def __post_init__(self):
         self.branch_id = int(self.branch_id)
@@ -576,6 +578,27 @@ class DoorwayAuthentication:
                     target_yaw=round(self.target_yaw, 4))
         return True
 
+    def commit_in_place(self, left_frontiers, right_frontiers, reason="commit_in_place"):
+        """Complete authentication directly at the inside pose without U-turning."""
+        if self.state != "inside":
+            return False
+        self.frontier_count_left = max(0, int(left_frontiers))
+        self.frontier_count_right = max(0, int(right_frontiers))
+        total = self.frontier_count_left + self.frontier_count_right
+        if total <= 0:
+            return False
+        self.committed_in_place = True
+        self.commit_in_place_reason = str(reason or "commit_in_place")
+        self.state = "completed"
+        self._event(
+            "doorway_committed_in_place",
+            left=self.frontier_count_left,
+            right=self.frontier_count_right,
+            total=total,
+            reason=self.commit_in_place_reason,
+        )
+        return True
+
     def update_rotation(self, current_yaw, stable_samples=3):
         """Complete only after a fixed target is held for several pose samples."""
         if self.state != "turning" or self.target_yaw is None:
@@ -695,6 +718,8 @@ class DoorwayAuthentication:
             "source_side_depth": self.source_side_depth(),
             "source_side_proven": self.source_side_proven(),
             "return_gate_cleared": self.return_gate_cleared,
+            "committed_in_place": self.committed_in_place,
+            "commit_in_place_reason": self.commit_in_place_reason,
             "failure_reason": self.failure_reason, "events": list(self.events),
         }
 
@@ -805,7 +830,23 @@ class JunctionDoorwayAuthentication:
             self.phase = "complete" if self.all_finished() else "watching"
         return True
 
-    def next_pending(self, now=None):
+    @staticmethod
+    def _branch_heading_delta(branch, reference_yaw):
+        try:
+            gate = getattr(branch, "gate_xy", None)
+            dest = getattr(branch, "destination_xy", None)
+            if gate is None or dest is None:
+                return float("inf")
+            branch_yaw = math.atan2(
+                float(dest[1]) - float(gate[1]),
+                float(dest[0]) - float(gate[0]),
+            )
+            return abs(_angle_delta(branch_yaw, float(reference_yaw)))
+        except (IndexError, TypeError, ValueError):
+            return float("inf")
+
+    def next_pending(self, now=None, reference_yaw=None):
+        eligible = []
         for key in sorted(self.branches):
             branch = self.branches[key]
             if branch.state != "pending":
@@ -814,14 +855,45 @@ class JunctionDoorwayAuthentication:
                     and float(getattr(branch, "retry_not_before", 0.0) or 0.0)
                     > float(now)):
                 continue
-            return branch
-        return None
+            eligible.append(branch)
+        if not eligible:
+            return None
+        if reference_yaw is None or len(eligible) <= 1:
+            return eligible[0]
+        # Visit side arms first and save the most straight-ahead arm for last
+        # so it can commit in place without a 180-deg U-turn when it wins.
+        straightest = min(
+            eligible,
+            key=lambda b: (self._branch_heading_delta(b, reference_yaw), int(b.branch_id)),
+        )
+        side_branches = [b for b in eligible if b is not straightest]
+        return min(
+            side_branches,
+            key=lambda b: (self._branch_heading_delta(b, reference_yaw), int(b.branch_id)),
+        )
 
-    def start_next(self, source_xy, now=0.0, force=False):
+    def has_pending_other_than(self, branch_id):
+        try:
+            target_id = int(branch_id)
+        except (TypeError, ValueError):
+            target_id = None
+        return any(
+            int(bid) != target_id and b.state == "pending"
+            for bid, b in self.branches.items()
+        )
+
+    def suspend_for_commit_in_place(self, branch_id, now=0.0):
+        """Release navigation ownership after committing ``branch_id`` in place."""
+        self.active_branch_id = None
+        self.signature_since = float(now)
+        self.phase = "complete" if self.all_finished() else "suspended_for_commit"
+        return self.phase
+
+    def start_next(self, source_xy, now=0.0, force=False, reference_yaw=None):
         if not force and float(now) - self.signature_since < self.settle_seconds:
             self.phase = "watching"
             return None
-        branch = self.next_pending(now)
+        branch = self.next_pending(now, reference_yaw=reference_yaw)
         if branch is None:
             self.active_branch_id = None
             self.phase = "complete" if self.all_finished() else "watching"
@@ -832,13 +904,13 @@ class JunctionDoorwayAuthentication:
         self.phase = "authenticating"
         return branch
 
-    def finish_active(self, source_xy, now=0.0):
+    def finish_active(self, source_xy, now=0.0, reference_yaw=None):
         branch = self.branches.get(self.active_branch_id)
         if branch is None or branch.state not in ("completed", "failed"):
             return None
         self.active_branch_id = None
         self.phase = "watching"
-        return self.start_next(source_xy, now=now)
+        return self.start_next(source_xy, now=now, reference_yaw=reference_yaw)
 
     def retry_active(self, source_xy, now=0.0, cooldown=0.0):
         """Return the active attempt to ``pending`` instead of settling it.
@@ -975,6 +1047,462 @@ class GlobalFrontierPortalAuthenticationMixin:
         if task is None or task.active_branch_id is None:
             return None
         return task.branches.get(int(task.active_branch_id))
+
+    def _finalize_completed_junction(self, task, now=0.0):
+        """Rank observed rooms and publish entry WorkItems once a junction finishes."""
+        observation_tree = getattr(self, "gp_observation_tree", None)
+        if task is None or not task.all_finished() or observation_tree is None:
+            return []
+        tree = getattr(self, "gp_exploration_tree", None)
+        ranked = observation_tree.finish_junction(task.node_id)
+        if tree is not None:
+            top_entry_created = False
+            for room in ranked:
+                item = tree.branches.get(int(room["branch_id"]))
+                if item is not None:
+                    item["room_priority"] = room["priority"]
+                    item["room_invalidated"] = room["invalidated"]
+                    item["room_state"] = room["state"]
+                    item["room_observation"] = {key: value for key, value in room.items() if key != "frames"}
+                    portal_id = item.get("canonical_portal_id")
+                    ledger = getattr(self, "portal_hypothesis_ledger", None)
+                    portal = None if ledger is None or portal_id is None else ledger.get(portal_id)
+                    if portal is not None:
+                        portal["semantic_priority"] = room.get("priority")
+                        portal["semantic_score"] = room.get("semantic_score")
+                        portal["negative_unique_count"] = int(
+                            room.get("negative_unique_count", 0) or 0
+                        )
+                        portal["negative_instance_count"] = int(
+                            room.get("negative_instance_count", 0) or 0
+                        )
+                        portal["exploration_suppressed"] = bool(
+                            room.get("invalidated") or room.get("exploration_suppressed")
+                        )
+                        # Establish the observed destination Place now,
+                        # before any crossing.  The GP observation already
+                        # entered the room and produced a semantic score;
+                        # waiting for a later portal transaction leaves the
+                        # Place graph with only the source Place and makes
+                        # the semantic entry unprojectable.
+                        if portal.get("destination_place_id") is None:
+                            region_memory = getattr(self, "region_memory", None)
+                            map_goal = (
+                                portal.get("map_destination")
+                                or portal.get("physical_destination")
+                            )
+                            destination_goal = (
+                                _xy(portal.get("physical_destination"))
+                                or _xy(map_goal)
+                            )
+                            source_place_id = portal.get("source_place_id")
+                            if destination_returns_into_source_place(
+                                self,
+                                destination_goal,
+                                source_place_id,
+                                region_memory=region_memory,
+                                physical_xy=portal.get("physical_destination"),
+                                before_time=(
+                                    None if item is None
+                                    else item.get("first_seen")
+                                ),
+                            ):
+                                # The doorway observed by GP leads back into
+                                # the Place the robot already occupies.  A
+                                # new destination Place here is a duplicate
+                                # (P3 == P1 in run 20261105_210329), so keep
+                                # the source identity and retire the room.
+                                try:
+                                    source_place_id = int(source_place_id)
+                                except (TypeError, ValueError):
+                                    source_place_id = None
+                                portal["destination_place_id"] = source_place_id
+                                portal["self_loop"] = True
+                                portal["exploration_suppressed"] = True
+                                room["exploration_suppressed"] = True
+                                room["place_id"] = source_place_id
+                                self.publish_status(
+                                    "portal_destination_self_loop_suppressed",
+                                    portal_id=int(portal_id),
+                                    source_place_id=source_place_id,
+                                    gate=(
+                                        portal.get("physical_gate")
+                                        or portal.get("map_gate")
+                                    ),
+                                    destination=(
+                                        None if destination_goal is None
+                                        else [round(float(v), 3) for v in destination_goal]
+                                    ),
+                                    semantic_score=room.get("semantic_score"),
+                                    priority=room.get("priority"),
+                                    reason="doorway_destination_inside_source_place",
+                                )
+                            elif (
+                                region_memory is not None
+                                and isinstance(map_goal, (list, tuple))
+                                and len(map_goal) >= 2
+                            ):
+                                destination_region, _tier = (
+                                    region_memory.enter_new_portal_destination(
+                                        float(map_goal[0]),
+                                        float(map_goal[1]),
+                                        now,
+                                        component=None,
+                                        entry_portal=(
+                                            portal.get("map_gate")
+                                            or portal.get("physical_gate")
+                                        ),
+                                        physical_xy=portal.get("physical_destination"),
+                                        physical_entry_portal=portal.get("physical_gate"),
+                                        source_place_id=portal.get("source_place_id"),
+                                    )
+                                )
+                                if destination_region is not None:
+                                    portal["destination_place_id"] = int(
+                                        destination_region["id"]
+                                    )
+                                    destination_region["semantic_score"] = room.get("semantic_score")
+                                    destination_region["semantic_priority"] = room.get("priority")
+                                    destination_region["labels"] = list(room.get("labels", []))
+                                    destination_region["observed_by_portal_authentication"] = True
+                                    destination_region["last_reason"] = "observed_portal_destination_place"
+                                    room["place_id"] = int(destination_region["id"])
+                                    self.publish_status(
+                                        "portal_destination_place_created",
+                                        portal_id=int(portal_id),
+                                        place_id=int(destination_region["id"]),
+                                        gate=portal.get("map_gate"),
+                                        inside=portal.get("map_destination"),
+                                        source_place_id=portal.get("source_place_id"),
+                                        semantic_score=room.get("semantic_score"),
+                                        priority=room.get("priority"),
+                                    )
+                        if (
+                            not portal["exploration_suppressed"]
+                            and not top_entry_created
+                        ):
+                            # Only the highest-semantic Portal gets an active
+                            # entry WorkItem.  Clear the source Place's local
+                            # observation WIs first, otherwise they compete
+                            # with the doorway entry and recreate the
+                            # micro-route churn.
+                            top_entry_created = True
+                            entry_goal = (
+                                portal.get("physical_gate")
+                                or portal.get("map_gate")
+                                or portal.get("physical_destination")
+                            )
+                            source_place_id = portal.get("source_place_id")
+                            item_ledger = getattr(self, "place_work_items", None)
+                            pruned = []
+                            if item_ledger is not None:
+                                prune = getattr(
+                                    item_ledger,
+                                    "prune_frontier_observations",
+                                    None,
+                                )
+                                if callable(prune):
+                                    pruned = prune(
+                                        source_place_id, now,
+                                        reason="semantic_portal_entry_selected",
+                                    )
+                                defer_entries = getattr(
+                                    item_ledger,
+                                    "defer_portal_entries",
+                                    None,
+                                )
+                                if callable(defer_entries):
+                                    deferred_entries = defer_entries(
+                                        source_place_id, portal_id, now,
+                                        reason="lower_semantic_priority_deferred",
+                                    )
+                                    if deferred_entries:
+                                        self.publish_status(
+                                            "portal_lower_entries_deferred",
+                                            node_id=int(task.node_id),
+                                            portal_id=int(portal_id),
+                                            work_item_ids=list(deferred_entries),
+                                        )
+                            if pruned:
+                                self.publish_status(
+                                    "portal_source_work_items_pruned",
+                                    node_id=int(task.node_id),
+                                    place_id=int(source_place_id),
+                                    work_item_ids=list(pruned),
+                                    reason="semantic_portal_entry_selected",
+                                )
+                            ensure_entry = getattr(
+                                item_ledger, "ensure_portal_entry", None
+                            )
+                            entry_id = (
+                                None if not callable(ensure_entry) else ensure_entry(
+                                    portal_id, source_place_id, entry_goal,
+                                    room.get("priority"), room.get("semantic_score"), now,
+                                )
+                            )
+                            if entry_id is not None:
+                                portal["semantic_entry_work_item_id"] = int(entry_id)
+                                room["work_item_ids"] = [int(entry_id)]
+                                tree_room = observation_tree.junctions.get(int(task.node_id), {}).get("rooms", {}).get(int(room["branch_id"]))
+                                if tree_room is not None:
+                                    tree_room["work_item_ids"] = [int(entry_id)]
+                                self.publish_status(
+                                    "portal_entry_work_item_created",
+                                    node_id=int(task.node_id), branch_id=int(room["branch_id"]),
+                                    portal_id=int(portal_id), work_item_id=int(entry_id),
+                                    place_id=int(source_place_id), priority=int(room["priority"]),
+                                    semantic_score=float(room["semantic_score"]), goal_xy=list(entry_goal),
+                                )
+                        elif not portal["exploration_suppressed"]:
+                            # Lower-scored rooms remain candidates in the
+                            # Portal ledger, but never own an active WI.
+                            portal["semantic_entry_work_item_id"] = None
+                            room["work_item_ids"] = []
+                        entry_ready = bool(
+                            portal["exploration_suppressed"]
+                            or portal.get("semantic_entry_work_item_id") is not None
+                        )
+                        if entry_ready:
+                            item_ledger = getattr(self, "place_work_items", None)
+                            probe_ledger = getattr(self, "portal_probe_ledger", None)
+                            reason = (
+                                "negative_semantic_room_priority"
+                                if portal["exploration_suppressed"]
+                                else "portal_entry_work_item_created"
+                            )
+                            retired = resolve_certified_probe_work_items(
+                                probe_ledger, item_ledger, portal_id, now, reason,
+                            )
+                            if retired:
+                                room["superseded_work_item_ids"] = retired
+                                self.publish_status(
+                                    "portal_probe_work_items_superseded",
+                                    node_id=int(task.node_id),
+                                    branch_id=int(room["branch_id"]),
+                                    portal_id=int(portal_id),
+                                    work_item_ids=retired,
+                                    reason=reason,
+                                )
+                        if portal["exploration_suppressed"]:
+                            item_ledger = getattr(self, "place_work_items", None)
+                            resolve_entry = getattr(
+                                item_ledger, "resolve_portal_entry", None,
+                            )
+                            if callable(resolve_entry):
+                                resolve_entry(
+                                    portal_id, now,
+                                    reason="negative_semantic_room_priority",
+                                )
+                            room["work_item_ids"] = []
+                        destination_id = portal.get("destination_place_id")
+                        if portal["exploration_suppressed"] and destination_id is not None:
+                            ledger_items = getattr(self, "place_work_items", None)
+                            if ledger_items is not None:
+                                dismissed = ledger_items.close_place(
+                                    destination_id, now,
+                                    reason="negative_semantic_room_priority",
+                                )
+                                item["room_work_item_ids_dismissed"] = dismissed
+        self.publish_status(
+            "portal_rooms_prioritized", node_id=int(task.node_id),
+            rooms=[{key: value for key, value in room.items() if key != "frames"} for room in ranked],
+            observation_tree=observation_tree.snapshot(),
+        )
+        return ranked
+
+    def _commit_portal_in_place_entry(self, task, auth, portal, reason, now=0.0):
+        """Enter ``portal``'s destination Place directly from ``inside``."""
+        if task is None or auth is None or not isinstance(portal, dict):
+            return False
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        region_memory = getattr(self, "region_memory", None)
+        if ledger is None or region_memory is None:
+            return False
+        try:
+            portal_id = int(portal["id"])
+            source_place_id = int(portal["source_place_id"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        map_goal = portal.get("map_destination") or portal.get("physical_destination")
+        destination_goal = (
+            _xy(portal.get("physical_destination")) or _xy(map_goal)
+        )
+        tree = getattr(self, "gp_exploration_tree", None)
+        tree_branch = None if tree is None else tree.branches.get(int(auth.branch_id))
+        if destination_returns_into_source_place(
+            self,
+            destination_goal,
+            source_place_id,
+            region_memory=region_memory,
+            physical_xy=portal.get("physical_destination"),
+            before_time=(None if tree_branch is None else tree_branch.get("first_seen")),
+        ):
+            return False
+        dest_place_id = portal.get("destination_place_id")
+        destination_region = None
+        if dest_place_id is not None:
+            by_id = getattr(region_memory, "by_id", None)
+            if callable(by_id):
+                destination_region = by_id(int(dest_place_id))
+        if destination_region is None:
+            if not isinstance(map_goal, (list, tuple)) or len(map_goal) < 2:
+                return False
+            enter_dest = getattr(region_memory, "enter_new_portal_destination", None)
+            if not callable(enter_dest):
+                return False
+            destination_region, _tier = enter_dest(
+                float(map_goal[0]),
+                float(map_goal[1]),
+                now,
+                component=None,
+                entry_portal=portal.get("map_gate") or portal.get("physical_gate"),
+                physical_xy=portal.get("physical_destination"),
+                physical_entry_portal=portal.get("physical_gate"),
+                source_place_id=source_place_id,
+            )
+            if destination_region is None:
+                return False
+            dest_place_id = int(destination_region["id"])
+            if int(dest_place_id) == int(source_place_id):
+                return False
+        dest_place_id = int(dest_place_id)
+        observation_tree = getattr(self, "gp_observation_tree", None)
+        room = None
+        if observation_tree is not None:
+            room = observation_tree.finish_room(
+                task.node_id, auth.branch_id, valid=True, place_id=dest_place_id,
+            )
+        room_score = None if room is None else room.get("semantic_score")
+        room_labels = [] if room is None else list(room.get("labels", []))
+        if tree_branch is not None:
+            tree_branch["state"] = "authenticated"
+            tree_branch["authentication_state"] = "completed"
+            tree_branch["room_place_id"] = dest_place_id
+            tree_branch["room_state"] = "exploring"
+            if room is not None:
+                tree_branch["room_observation"] = {
+                    key: value for key, value in room.items() if key != "frames"
+                }
+                tree_branch["semantic_score"] = room_score
+                tree_branch["room_semantic_score"] = room_score
+                tree_branch["room_labels"] = room_labels
+        portal["gp_authentication_state"] = "completed"
+        portal["semantic_score"] = room_score
+        if room is not None:
+            portal["negative_unique_count"] = int(room.get("negative_unique_count", 0) or 0)
+            portal["negative_instance_count"] = int(room.get("negative_instance_count", 0) or 0)
+        destination_region["semantic_score"] = room_score
+        destination_region["labels"] = room_labels
+        destination_region["observed_by_portal_authentication"] = True
+        destination_region["last_reason"] = "committed_in_place_portal_destination"
+
+        # Persist any already-observed sibling branches so backtracking can
+        # promote them cleanly without re-observing.
+        if observation_tree is not None and tree is not None:
+            obs_junction = observation_tree.junctions.get(int(task.node_id), {})
+            for sib_id, sib_room in (obs_junction.get("rooms") or {}).items():
+                if int(sib_id) == int(auth.branch_id):
+                    continue
+                if sib_room.get("state") != "observed":
+                    continue
+                sib_branch = tree.branches.get(int(sib_id))
+                if sib_branch is None:
+                    continue
+                sib_portal_id = sib_branch.get("canonical_portal_id")
+                sib_portal = (
+                    None if sib_portal_id is None else ledger.get(sib_portal_id)
+                )
+                if sib_portal is not None:
+                    sib_portal["semantic_score"] = sib_room.get("semantic_score")
+                    sib_portal["negative_unique_count"] = int(
+                        sib_room.get("negative_unique_count", 0) or 0
+                    )
+                    sib_portal["negative_instance_count"] = int(
+                        sib_room.get("negative_instance_count", 0) or 0
+                    )
+
+        crossed = ledger.crossed(portal_id, now=now)
+        if crossed is None:
+            return False
+        if crossed.get("destination_place_id") is None:
+            ledger.bind_destination(portal_id, dest_place_id, now=now)
+        mark_branch_transit = getattr(self, "mark_directional_branch_transit", None)
+        if callable(mark_branch_transit):
+            mark_branch_transit(
+                source_place_id, portal_id, dest_place_id, now,
+                event_id="portal:%d:commit_in_place:%d" % (portal_id, int(auth.branch_id)),
+            )
+        item_ledger = getattr(self, "place_work_items", None)
+        resolve_entry = (
+            None if item_ledger is None
+            else getattr(item_ledger, "resolve_portal_entry", None)
+        )
+        if callable(resolve_entry):
+            resolve_entry(portal_id, now, reason="portal_committed_in_place")
+        probe_ledger = getattr(self, "portal_probe_ledger", None)
+        resolve_certified_probe_work_items(
+            probe_ledger, item_ledger, portal_id, now, "portal_committed_in_place",
+        )
+        dfs = getattr(self, "place_dfs", None)
+        if dfs is not None:
+            dfs.bootstrap(source_place_id)
+            if not dfs.enter(source_place_id, dest_place_id, portal_id):
+                self.publish_status(
+                    "place_dfs_enter_rejected",
+                    arrival_source_place_id=source_place_id,
+                    destination_place_id=dest_place_id,
+                    portal_id=portal_id,
+                    reason="commit_in_place_dfs_enter_rejected",
+                )
+                return False
+        room_stack = getattr(self, "active_semantic_rooms", None)
+        if room_stack is None:
+            room_stack = self.active_semantic_rooms = []
+        active_room = dict(
+            node_id=int(task.node_id),
+            branch_id=int(auth.branch_id),
+            portal_id=portal_id,
+            place_id=dest_place_id,
+            source_place_id=source_place_id,
+            branch_scope=None,
+        )
+        room_stack.append(active_room)
+        self.active_semantic_room = active_room
+        self.current_physical_place_id = dest_place_id
+        self.active_frontier_region_id = dest_place_id
+        invalidate_scope = getattr(self, "_invalidate_place_scope_for_handoff", None)
+        if callable(invalidate_scope):
+            invalidate_scope(dest_place_id)
+        task.suspend_for_commit_in_place(auth.branch_id, now=now)
+        self.active_portal_authentication_phase = ""
+        release = getattr(self, "release_active_frontier", None)
+        if callable(release):
+            release(
+                discard_prefetch=True,
+                queue_successor=False,
+                await_controller_release_ack=True,
+                preserve_place_departure=bool(
+                    getattr(getattr(self, "place_departure", None), "active", False)
+                ),
+            )
+        if task.all_finished() and observation_tree is not None:
+            observation_tree.finish_junction(task.node_id)
+        pending_siblings = [
+            int(bid) for bid, b in sorted(task.branches.items())
+            if b.state == "pending"
+        ]
+        self.publish_status(
+            "portal_authentication_committed_in_place",
+            node_id=int(task.node_id),
+            branch_id=int(auth.branch_id),
+            portal_id=portal_id,
+            source_place_id=source_place_id,
+            destination_place_id=dest_place_id,
+            reason=str(reason),
+            semantic_score=room_score,
+            pending_siblings=pending_siblings,
+        )
+        return True
 
     def finish_portal_authentication_branch(self, now=0.0):
         task = getattr(self, "junction_portal_authentication", None)
@@ -1144,257 +1672,13 @@ class GlobalFrontierPortalAuthenticationMixin:
                     self, "portal_authentication_retry_cooldown", 5.0) or 0.0), 2),
             )
         else:
-            next_branch = task.finish_active(source_xy, now=now)
-        observation_tree = getattr(self, "gp_observation_tree", None)
-        if next_branch is None and task.all_finished() and observation_tree is not None:
-            ranked = observation_tree.finish_junction(task.node_id)
-            if tree is not None:
-                top_entry_created = False
-                for room in ranked:
-                    item = tree.branches.get(int(room["branch_id"]))
-                    if item is not None:
-                        item["room_priority"] = room["priority"]
-                        item["room_invalidated"] = room["invalidated"]
-                        item["room_state"] = room["state"]
-                        item["room_observation"] = {key: value for key, value in room.items() if key != "frames"}
-                        portal_id = item.get("canonical_portal_id")
-                        ledger = getattr(self, "portal_hypothesis_ledger", None)
-                        portal = None if ledger is None or portal_id is None else ledger.get(portal_id)
-                        if portal is not None:
-                            portal["semantic_priority"] = room.get("priority")
-                            portal["semantic_score"] = room.get("semantic_score")
-                            portal["exploration_suppressed"] = bool(
-                                room.get("invalidated") or room.get("exploration_suppressed")
-                            )
-                            # Establish the observed destination Place now,
-                            # before any crossing.  The GP observation already
-                            # entered the room and produced a semantic score;
-                            # waiting for a later portal transaction leaves the
-                            # Place graph with only the source Place and makes
-                            # the semantic entry unprojectable.
-                            if portal.get("destination_place_id") is None:
-                                region_memory = getattr(self, "region_memory", None)
-                                map_goal = (
-                                    portal.get("map_destination")
-                                    or portal.get("physical_destination")
-                                )
-                                destination_goal = (
-                                    _xy(portal.get("physical_destination"))
-                                    or _xy(map_goal)
-                                )
-                                source_place_id = portal.get("source_place_id")
-                                if destination_returns_into_source_place(
-                                    self,
-                                    destination_goal,
-                                    source_place_id,
-                                    region_memory=region_memory,
-                                    physical_xy=portal.get("physical_destination"),
-                                    before_time=(
-                                        None if item is None
-                                        else item.get("first_seen")
-                                    ),
-                                ):
-                                    # The doorway observed by GP leads back into
-                                    # the Place the robot already occupies.  A
-                                    # new destination Place here is a duplicate
-                                    # (P3 == P1 in run 20261105_210329), so keep
-                                    # the source identity and retire the room.
-                                    try:
-                                        source_place_id = int(source_place_id)
-                                    except (TypeError, ValueError):
-                                        source_place_id = None
-                                    portal["destination_place_id"] = source_place_id
-                                    portal["self_loop"] = True
-                                    portal["exploration_suppressed"] = True
-                                    room["exploration_suppressed"] = True
-                                    room["place_id"] = source_place_id
-                                    self.publish_status(
-                                        "portal_destination_self_loop_suppressed",
-                                        portal_id=int(portal_id),
-                                        source_place_id=source_place_id,
-                                        gate=(
-                                            portal.get("physical_gate")
-                                            or portal.get("map_gate")
-                                        ),
-                                        destination=(
-                                            None if destination_goal is None
-                                            else [round(float(v), 3) for v in destination_goal]
-                                        ),
-                                        semantic_score=room.get("semantic_score"),
-                                        priority=room.get("priority"),
-                                        reason="doorway_destination_inside_source_place",
-                                    )
-                                elif (
-                                    region_memory is not None
-                                    and isinstance(map_goal, (list, tuple))
-                                    and len(map_goal) >= 2
-                                ):
-                                    destination_region, _tier = (
-                                        region_memory.enter_new_portal_destination(
-                                            float(map_goal[0]),
-                                            float(map_goal[1]),
-                                            now,
-                                            component=None,
-                                            entry_portal=(
-                                                portal.get("map_gate")
-                                                or portal.get("physical_gate")
-                                            ),
-                                            physical_xy=portal.get("physical_destination"),
-                                            physical_entry_portal=portal.get("physical_gate"),
-                                            source_place_id=portal.get("source_place_id"),
-                                        )
-                                    )
-                                    if destination_region is not None:
-                                        portal["destination_place_id"] = int(
-                                            destination_region["id"]
-                                        )
-                                        destination_region["semantic_score"] = room.get("semantic_score")
-                                        destination_region["semantic_priority"] = room.get("priority")
-                                        destination_region["labels"] = list(room.get("labels", []))
-                                        destination_region["observed_by_portal_authentication"] = True
-                                        destination_region["last_reason"] = "observed_portal_destination_place"
-                                        room["place_id"] = int(destination_region["id"])
-                                        self.publish_status(
-                                            "portal_destination_place_created",
-                                            portal_id=int(portal_id),
-                                            place_id=int(destination_region["id"]),
-                                            gate=portal.get("map_gate"),
-                                            inside=portal.get("map_destination"),
-                                            source_place_id=portal.get("source_place_id"),
-                                            semantic_score=room.get("semantic_score"),
-                                            priority=room.get("priority"),
-                                        )
-                            if (
-                                not portal["exploration_suppressed"]
-                                and not top_entry_created
-                            ):
-                                # Only the highest-semantic Portal gets an active
-                                # entry WorkItem.  Clear the source Place's local
-                                # observation WIs first, otherwise they compete
-                                # with the doorway entry and recreate the
-                                # micro-route churn.
-                                top_entry_created = True
-                                entry_goal = (
-                                    portal.get("physical_gate")
-                                    or portal.get("map_gate")
-                                    or portal.get("physical_destination")
-                                )
-                                source_place_id = portal.get("source_place_id")
-                                item_ledger = getattr(self, "place_work_items", None)
-                                pruned = []
-                                if item_ledger is not None:
-                                    prune = getattr(
-                                        item_ledger,
-                                        "prune_frontier_observations",
-                                        None,
-                                    )
-                                    if callable(prune):
-                                        pruned = prune(
-                                            source_place_id, now,
-                                            reason="semantic_portal_entry_selected",
-                                        )
-                                    defer_entries = getattr(
-                                        item_ledger,
-                                        "defer_portal_entries",
-                                        None,
-                                    )
-                                    if callable(defer_entries):
-                                        deferred_entries = defer_entries(
-                                            source_place_id, portal_id, now,
-                                            reason="lower_semantic_priority_deferred",
-                                        )
-                                        if deferred_entries:
-                                            self.publish_status(
-                                                "portal_lower_entries_deferred",
-                                                node_id=int(task.node_id),
-                                                portal_id=int(portal_id),
-                                                work_item_ids=list(deferred_entries),
-                                            )
-                                if pruned:
-                                    self.publish_status(
-                                        "portal_source_work_items_pruned",
-                                        node_id=int(task.node_id),
-                                        place_id=int(source_place_id),
-                                        work_item_ids=list(pruned),
-                                        reason="semantic_portal_entry_selected",
-                                    )
-                                ensure_entry = getattr(
-                                    item_ledger, "ensure_portal_entry", None
-                                )
-                                entry_id = (
-                                    None if not callable(ensure_entry) else ensure_entry(
-                                        portal_id, source_place_id, entry_goal,
-                                        room.get("priority"), room.get("semantic_score"), now,
-                                    )
-                                )
-                                if entry_id is not None:
-                                    portal["semantic_entry_work_item_id"] = int(entry_id)
-                                    room["work_item_ids"] = [int(entry_id)]
-                                    tree_room = observation_tree.junctions.get(int(task.node_id), {}).get("rooms", {}).get(int(room["branch_id"]))
-                                    if tree_room is not None:
-                                        tree_room["work_item_ids"] = [int(entry_id)]
-                                    self.publish_status(
-                                        "portal_entry_work_item_created",
-                                        node_id=int(task.node_id), branch_id=int(room["branch_id"]),
-                                        portal_id=int(portal_id), work_item_id=int(entry_id),
-                                        place_id=int(source_place_id), priority=int(room["priority"]),
-                                        semantic_score=float(room["semantic_score"]), goal_xy=list(entry_goal),
-                                    )
-                            elif not portal["exploration_suppressed"]:
-                                # Lower-scored rooms remain candidates in the
-                                # Portal ledger, but never own an active WI.
-                                portal["semantic_entry_work_item_id"] = None
-                                room["work_item_ids"] = []
-                            entry_ready = bool(
-                                portal["exploration_suppressed"]
-                                or portal.get("semantic_entry_work_item_id") is not None
-                            )
-                            if entry_ready:
-                                item_ledger = getattr(self, "place_work_items", None)
-                                probe_ledger = getattr(self, "portal_probe_ledger", None)
-                                reason = (
-                                    "negative_semantic_room_priority"
-                                    if portal["exploration_suppressed"]
-                                    else "portal_entry_work_item_created"
-                                )
-                                retired = resolve_certified_probe_work_items(
-                                    probe_ledger, item_ledger, portal_id, now, reason,
-                                )
-                                if retired:
-                                    room["superseded_work_item_ids"] = retired
-                                    self.publish_status(
-                                        "portal_probe_work_items_superseded",
-                                        node_id=int(task.node_id),
-                                        branch_id=int(room["branch_id"]),
-                                        portal_id=int(portal_id),
-                                        work_item_ids=retired,
-                                        reason=reason,
-                                    )
-                            if portal["exploration_suppressed"]:
-                                item_ledger = getattr(self, "place_work_items", None)
-                                resolve_entry = getattr(
-                                    item_ledger, "resolve_portal_entry", None,
-                                )
-                                if callable(resolve_entry):
-                                    resolve_entry(
-                                        portal_id, now,
-                                        reason="negative_semantic_room_priority",
-                                    )
-                                room["work_item_ids"] = []
-                            destination_id = portal.get("destination_place_id")
-                            if portal["exploration_suppressed"] and destination_id is not None:
-                                ledger_items = getattr(self, "place_work_items", None)
-                                if ledger_items is not None:
-                                    dismissed = ledger_items.close_place(
-                                        destination_id, now,
-                                        reason="negative_semantic_room_priority",
-                                    )
-                                    item["room_work_item_ids_dismissed"] = dismissed
-            self.publish_status(
-                "portal_rooms_prioritized", node_id=int(task.node_id),
-                rooms=[{key: value for key, value in room.items() if key != "frames"} for room in ranked],
-                observation_tree=observation_tree.snapshot(),
+            pose = getattr(self, "pose_odom", None)
+            reference_yaw = None if pose is None else getattr(pose, "theta", None)
+            next_branch = task.finish_active(
+                source_xy, now=now, reference_yaw=reference_yaw,
             )
+        if next_branch is None and task.all_finished():
+            self._finalize_completed_junction(task, now=now)
         if next_branch is not None:
             if tree is not None:
                 next_tree_branch = tree.branches.get(next_branch.branch_id)

@@ -9,6 +9,7 @@ and TEB control to the existing ROS layers.
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
+import math
 
 from global_frontier_evidence_contract import action_contract_for
 
@@ -1075,7 +1076,22 @@ class GraphRoutePlanner:
                 portal_id = int(record["id"])
                 return self._cross(current, (None, (portal_id,), "portal_edge", portal_id),
                                    "dfs_semantic_child_before_parent_work")
-            for record in sorted(child_records, key=lambda record: int(record["id"])):
+            def _child_portal_rank(record):
+                raw_priority = record.get("semantic_priority")
+                try:
+                    priority = int(raw_priority) if raw_priority is not None else 10**9
+                except (TypeError, ValueError):
+                    priority = 10**9
+                raw_score = record.get("semantic_score")
+                try:
+                    score = float(raw_score) if raw_score is not None else -float("inf")
+                    if not math.isfinite(score):
+                        score = -float("inf")
+                except (TypeError, ValueError):
+                    score = -float("inf")
+                return (priority, -score, int(record["id"]))
+
+            for record in sorted(child_records, key=_child_portal_rank):
                 portal_id = int(record["id"])
                 if portal_id in excluded_portals or portal_id in deferred_portal_ids:
                     continue

@@ -2812,9 +2812,14 @@ class GlobalFrontierGraphRouteAdapterMixin:
             return plan
         if (dfs is not None and plan.reason == "dfs_place_and_children_complete_return_to_parent"
                 and dfs.nodes[int(current_place_id)]["state"] != "returning"):
+            pass_exited = int(current_place_id) in getattr(self, "place_pass_exited", ())
+            eff_frontier_count = (
+                0 if pass_exited
+                else getattr(self, "current_place_scope_pending_frontier_count", getattr(self, "current_place_scope_frontier_count", 0))
+            )
             ready = dfs.ready_to_return(current_place_id,
                 unresolved_work=work_ledger.unresolved_ids(current_place_id),
-                frontier_count=getattr(self, "current_place_scope_pending_frontier_count", getattr(self, "current_place_scope_frontier_count", 0)),
+                frontier_count=eff_frontier_count,
                 projection_complete=dfs_exit_scope_ready)
             if ready:
                 closed_items = work_ledger.close_place(current_place_id,

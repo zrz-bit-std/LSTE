@@ -326,6 +326,7 @@ install(FILES
   scripts/global_frontier_route_command_publication.py
   scripts/global_frontier_route_history.py
   scripts/global_frontier_route_lease.py
+  scripts/global_frontier_pass_policy.py
   scripts/global_frontier_semantic_belief.py
   scripts/global_frontier_target_belief.py
   scripts/global_frontier_target_observation_work.py

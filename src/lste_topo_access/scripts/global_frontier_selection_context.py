@@ -637,6 +637,109 @@ class GlobalFrontierSelectionContextMixin:
                 source_place_id,
                 supports,
             )
+            if getattr(self, "wi_quality_filter_enabled", False) or getattr(self, "pass_policy_enabled", False):
+                occupied_mask = (~np.asarray(known_free, dtype=bool)) & (~np.asarray(unknown, dtype=bool))
+            else:
+                occupied_mask = None
+            if getattr(self, "wi_quality_filter_enabled", False):
+                from global_frontier_pass_policy import filter_frontier_supports
+                supports, _dropped_supports = filter_frontier_supports(
+                    supports,
+                    occupied_mask,
+                    message.info.resolution,
+                    min_arc_cells=int(getattr(self, "wi_min_arc_cells", 3)),
+                    min_support_cells=int(getattr(self, "wi_min_support_cells", 6)),
+                    min_gap_width_m=float(getattr(self, "wi_min_gap_width_m", 0.70)),
+                )
+            if (
+                getattr(self, "pass_policy_enabled", False)
+                and str(getattr(self, "lste_state_name", "") or "").upper() == "PASS"
+                and source_place_id is not None
+            ):
+                from global_frontier_pass_policy import evaluate_place_pass_policy
+                pass_since = getattr(self, "place_pass_since", {})
+                started_at = pass_since.get(int(source_place_id))
+                if started_at is None:
+                    pass_since[int(source_place_id)] = float(now)
+                    pass_dur = 0.0
+                else:
+                    pass_dur = max(0.0, float(now) - float(started_at))
+                belief = getattr(self, "semantic_place_belief", None)
+                place_ev = (
+                    None if belief is None
+                    else belief.evidence(int(source_place_id))
+                )
+                dfs = getattr(self, "place_dfs", None)
+                dfs_stack = () if dfs is None else tuple(getattr(dfs, "stack", ()) or ())
+                portal_ledger = getattr(self, "portal_hypothesis_ledger", None)
+                uncrossed = []
+                if portal_ledger is not None:
+                    for rec in portal_ledger.snapshot() or ():
+                        if (
+                            isinstance(rec, dict)
+                            and rec.get("source_place_id") == int(source_place_id)
+                            and not rec.get("exploration_suppressed", False)
+                            and int(rec.get("crossing_count", 0) or 0) == 0
+                        ):
+                            uncrossed.append(rec.get("id"))
+                gp_tree = getattr(self, "gp_exploration_tree", None)
+                pending_gp = []
+                if gp_tree is not None:
+                    for b in gp_tree.branches.values():
+                        if (
+                            isinstance(b, dict)
+                            and b.get("authentication_state") == "pending"
+                        ):
+                            pending_gp.append(b.get("id"))
+                occluded_done = int(source_place_id) in getattr(
+                    self, "place_pass_occluded_checked", (),
+                )
+                policy = evaluate_place_pass_policy(
+                    lste_state=getattr(self, "lste_state_name", ""),
+                    pass_duration_s=pass_dur,
+                    min_pass_seconds=float(getattr(self, "room_pass_min_seconds", 6.0)),
+                    max_pass_seconds=float(getattr(self, "room_pass_max_seconds", 8.0)),
+                    dfs_stack=dfs_stack,
+                    place_evidence=place_ev,
+                    supports=supports,
+                    known_free=known_free,
+                    unknown=unknown,
+                    occupied=occupied_mask,
+                    resolution=message.info.resolution,
+                    uncrossed_child_portals=uncrossed,
+                    pending_gp_branches=pending_gp,
+                    occluded_check_done=occluded_done,
+                    max_ray_m=float(getattr(self, "pass_wall_backed_ray_m", 2.2)),
+                    corridor_min_unknown_cells=int(
+                        getattr(self, "pass_corridor_min_unknown_cells", 30)
+                    ),
+                )
+                if policy["mode"] == "room_pass_occluded_check":
+                    checked = getattr(self, "place_pass_occluded_checked", None)
+                    if checked is None:
+                        checked = self.place_pass_occluded_checked = set()
+                    checked.add(int(source_place_id))
+                prune_set = set(policy["prune_indices"])
+                if prune_set:
+                    supports = tuple(
+                        s for idx, s in enumerate(supports)
+                        if idx not in prune_set
+                    )
+                if policy["fast_exit"]:
+                    prune_fn = getattr(ledger, "prune_frontier_observations", None)
+                    if callable(prune_fn):
+                        prune_fn(source_place_id, now, reason="room_pass_fast_exit")
+                    exited = getattr(self, "place_pass_exited", None)
+                    if exited is None:
+                        exited = self.place_pass_exited = set()
+                    exited.add(int(source_place_id))
+                    self.publish_status(
+                        "place_pass_fast_exit_triggered",
+                        place_id=int(source_place_id),
+                        pass_duration_s=round(pass_dur, 2),
+                        wall_backed_count=len(policy["wall_backed_indices"]),
+                        reason="sustained_pass_no_positive_clues",
+                    )
             work_item_cells, work_item_details = ledger.reconcile(
                 source_place_id,
                 supports,

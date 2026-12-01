@@ -98,6 +98,19 @@ def _terms(values):
     return frozenset(result)
 
 
+def _negative_phrases(values):
+    """Return deduplicated concept-token frozensets, one per negative clue."""
+    phrases = []
+    seen = set()
+    for value in values or ():
+        tokens = semantic_tokens(value)
+        if not tokens or tokens in seen:
+            continue
+        seen.add(tokens)
+        phrases.append(tokens)
+    return tuple(phrases)
+
+
 @dataclass(frozen=True)
 class SemanticTaskIntent:
     """Immutable semantic contract derived from one task version."""
@@ -112,6 +125,9 @@ class SemanticTaskIntent:
     # priors for Place policy; those tokens would dilute an object coverage
     # ratio, so room ranking keeps its own compact term set.
     room_terms: frozenset = frozenset()
+    # Phrase-level negative clues preserve multi-word objects such as
+    # "construction cone" or "cardboard box" as a single negative concept.
+    negative_phrases: tuple = ()
 
     @property
     def active(self):
@@ -161,7 +177,9 @@ def task_intent_from_message(task, task_version=""):
             # unavailable or the raw task was not valid JSON.
             pass
     context_terms = set(_terms(context_values))
-    negative_terms = _terms(getattr(task, "obj_negative_clues", []) or [])
+    raw_negative_clues = getattr(task, "obj_negative_clues", []) or []
+    negative_terms = _terms(raw_negative_clues)
+    negative_phrases = _negative_phrases(raw_negative_clues)
     # A negative clue must not accidentally become a positive context signal
     # when a task repeats the same noun in a different field.
     context_terms.difference_update(negative_terms)
@@ -190,6 +208,7 @@ def task_intent_from_message(task, task_version=""):
         context_terms=frozenset(context_terms),
         negative_terms=negative_terms,
         room_terms=frozenset(room_terms),
+        negative_phrases=negative_phrases,
     )
 
 
@@ -239,41 +258,98 @@ def _logistic01(value, midpoint, steepness):
         return 0.0 if value < midpoint else 1.0
 
 
+def matched_negative_phrases(label, intent):
+    """Match one detector label against phrase-level negative clues.
+
+    Multi-word clues such as ``construction cone`` count as one negative
+    concept rather than two independent tokens, and shared modifiers (e.g.
+    ``fire`` in ``fire hydrant`` vs ``fire extinguisher``) do not cross-match
+    once a full phrase matches.
+    """
+    if intent is None:
+        return ()
+    tokens = semantic_tokens(label)
+    if not tokens:
+        return ()
+    phrases = tuple(getattr(intent, "negative_phrases", ()) or ())
+    if not phrases:
+        phrases = tuple(
+            frozenset((term,)) for term in sorted(intent.negative_terms)
+        )
+    if not phrases:
+        return ()
+    exact = tuple(
+        phrase for phrase in phrases if phrase and phrase.issubset(tokens)
+    )
+    if exact:
+        return exact
+    partial = [
+        phrase for phrase in phrases if phrase and tokens.issubset(phrase)
+    ]
+    if partial:
+        return (partial[0],)
+    return ()
+
+
+def semantic_room_evidence(intent, labels):
+    """Return task-conditioned room score and negative-clue counts.
+
+    Counts negative clues at phrase-concept granularity and incorporates both
+    unique negative concepts and repeated per-frame negative instances with a
+    smooth, non-saturating concave penalty bounded above ``-1.0`` (reserved for
+    invalidated/pruned branches).  Empty ``labels`` under an active task scores
+    neutral ``0.0`` so unobserved/clean rooms outrank confirmed negative rooms.
+    """
+    if intent is None or not intent.room_terms:
+        return None
+    positive = set(intent.room_terms)
+    positive_hits = set()
+    negative_clue_counts = Counter()
+    negative_instance_count = 0
+    for label in labels or ():
+        tokens = set(semantic_tokens(label))
+        positive_hits.update(tokens & positive)
+        neg_matches = matched_negative_phrases(label, intent)
+        if neg_matches:
+            negative_instance_count += 1
+            for phrase in neg_matches:
+                negative_clue_counts[" ".join(sorted(phrase))] += 1
+    positive_ratio = (
+        len(positive_hits) / len(positive) if positive else 0.0
+    )
+    unique_neg = len(negative_clue_counts)
+    extra_neg = max(0, negative_instance_count - unique_neg)
+    effective_neg = float(unique_neg) + 0.35 * float(extra_neg)
+    neg_penalty = (
+        0.0
+        if effective_neg <= 0.0
+        else 0.90 * (1.0 - math.exp(-0.30 * effective_neg))
+    )
+    score = _logistic01(positive_ratio, 0.4, 10.0) - neg_penalty
+    score = max(-0.95, min(1.0, score))
+    return {
+        "score": float(score),
+        "positive_hits": sorted(positive_hits),
+        "negative_unique_count": int(unique_neg),
+        "negative_instance_count": int(negative_instance_count),
+        "negative_clues": dict(sorted(negative_clue_counts.items())),
+    }
+
+
 def semantic_room_score(intent, labels):
     """Return the task-conditioned S_env room score for detected labels.
 
     The GP observation tree used to rank rooms by mean detector confidence,
     which makes a high-confidence ``fire hydrant`` outrank a room that
-    actually matches the task environment.  This applies the same qualitative
-    logic as ``calc_s_env``: unique object-level environment terms are
-    positive coverage, task negative clues are penalised, and the result is
-    clamped to [-1, 1].  ``None`` means the task supplies no usable evidence,
-    so the caller keeps its legacy detector-confidence fallback.
+    actually matches the task environment.  Unique object-level environment
+    terms provide positive coverage, phrase-level negative clues and repeated
+    negative instances apply a smooth penalty bounded in [-0.95, 1.0], and an
+    empty label list under an active task scores neutral ``0.0``.  ``None``
+    means the task supplies no usable vocabulary, so the caller keeps its
+    legacy detector-confidence fallback.
     """
-    if intent is None or not intent.room_terms or not labels:
-        return None
-    positive = set(intent.room_terms)
-    negative = set(intent.negative_terms)
-    positive_hits = set()
-    negative_hits = set()
-    for label in labels:
-        tokens = set(semantic_tokens(label))
-        positive_hits.update(tokens & positive)
-        negative_hits.update(tokens & negative)
-    positive_ratio = (
-        len(positive_hits) / len(positive) if positive else 0.0
-    )
-    negative_ratio = (
-        len(negative_hits) / len(negative) if negative else 0.0
-    )
-    # Parameters mirror calc_s_env defaults: lambda_neg=0.7,
-    # positive (midpoint=0.4, steepness=10), negative (midpoint=0.15,
-    # steepness=12).  Keeping them aligned avoids a second semantic policy.
-    score = (
-        _logistic01(positive_ratio, 0.4, 10.0)
-        - 0.7 * _logistic01(negative_ratio, 0.15, 12.0)
-    )
-    return max(-1.0, min(1.0, score))
+    evidence = semantic_room_evidence(intent, labels)
+    return None if evidence is None else float(evidence["score"])
 
 
 class SemanticPlaceBelief:

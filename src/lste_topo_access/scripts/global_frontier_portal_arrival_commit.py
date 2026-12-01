@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Durable place-memory commit for structurally verified portal arrivals."""
 
+import math
+
 import rospy
 
 from global_frontier_room_scope import best_branch_for_portal, build_branch_scope
@@ -561,11 +563,19 @@ class GlobalFrontierPortalArrivalCommitMixin:
                 priority = int(record.get("semantic_priority") or 10 ** 9)
             except (TypeError, ValueError):
                 priority = 10 ** 9
-            candidates.append((priority, portal_id, destination, record))
+            try:
+                raw_score = record.get("semantic_score")
+                score = float(raw_score) if raw_score is not None else -float("inf")
+                if not math.isfinite(score):
+                    score = -float("inf")
+            except (TypeError, ValueError):
+                score = -float("inf")
+            candidates.append((priority, -score, portal_id, destination, record))
         if not candidates:
             return None
-        priority, portal_id, destination, record = min(
-            candidates, key=lambda candidate: (candidate[0], candidate[1]),
+        priority, _neg_score, portal_id, destination, record = min(
+            candidates,
+            key=lambda candidate: (candidate[0], candidate[1], candidate[2]),
         )
         prune = getattr(items, "prune_frontier_observations", None)
         if callable(prune):

@@ -158,6 +158,28 @@ class GlobalFrontierNavigationConfigurationMixin:
         self.room_view_settle_seconds = max(
             0.0, min(5.0, float(gp("~room_view_settle_seconds", 1.0)))
         )
+        self.room_view_settle_adaptive_enabled = str(
+            gp("~room_view_settle_adaptive_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.room_view_settle_min_seconds = max(
+            0.0, min(self.room_view_settle_seconds, float(gp("~room_view_settle_min_seconds", 0.5)))
+        )
+        self.room_view_settle_max_seconds = max(
+            self.room_view_settle_seconds,
+            min(6.0, float(gp("~room_view_settle_max_seconds", 2.5))),
+        )
+        self.portal_auth_entry_goal_margin = max(
+            0.25, float(gp("~portal_auth_entry_goal_margin", 0.40))
+        )
+        self.portal_auth_commit_in_place_enabled = str(
+            gp("~portal_auth_commit_in_place_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.portal_auth_early_commit_min_score = float(
+            gp("~portal_auth_early_commit_min_score", 0.45)
+        )
+        self.portal_auth_early_commit_min_margin = max(
+            0.0, float(gp("~portal_auth_early_commit_min_margin", 0.25))
+        )
         # A target observation obligation must expire once its visual track
         # dies, otherwise it owns the Place forever (env04 east-lab parking:
         # one hit at sim 2660, then 340 s of silence with no live track).

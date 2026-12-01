@@ -13,7 +13,7 @@ from move_base_msgs.msg import RecoveryStatus
 from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import LaserScan, CameraInfo
 from std_msgs.msg import Bool, String
-from lste_msgs.msg import LsteDetections, LsteTask
+from lste_msgs.msg import LsteDetections, LsteState, LsteTask
 
 from experiment_reset_contract import HARD_RESET_ACK_TOPIC, HARD_RESET_TOPIC
 
@@ -58,6 +58,12 @@ class GlobalFrontierRosInterfacesMixin:
             LsteDetections,
             self.on_detections,
             queue_size=1,
+        )
+        rospy.Subscriber(
+            getattr(self, "state_topic", "/lste/state"),
+            LsteState,
+            self.on_lste_state,
+            queue_size=5,
         )
         rospy.Subscriber(
             self.goal_arbitration_topic,

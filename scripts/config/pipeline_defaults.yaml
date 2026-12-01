@@ -542,6 +542,22 @@ GLOBAL_FRONTIER_HEADING_SEMANTIC_OVERRIDE_ENABLED: true
 # skipped while the corridor ahead keeps being explored (env04 mid junction:
 # west room is hydrant/negative, south is the corridor).
 GLOBAL_FRONTIER_ROOM_TURN_SOFT_LIMIT_DEG: 60.0
+# Straight corridor still wins over a low-score side room unless the straight
+# arm itself is materially more negative by at least this gap.
+GLOBAL_FRONTIER_ROOM_TURN_STRAIGHT_SCORE_TOLERANCE: 0.25
+# Conservative pre-filter skips already-certified duplicate/parent boundaries
+# before entering them while keeping bypass/cut checks post-entry.
+GLOBAL_FRONTIER_CONSERVATIVE_PORTAL_PREFILTER_ENABLED: true
+GLOBAL_FRONTIER_WI_QUALITY_FILTER_ENABLED: true
+GLOBAL_FRONTIER_WI_MIN_ARC_CELLS: 3
+GLOBAL_FRONTIER_WI_MIN_SUPPORT_CELLS: 6
+GLOBAL_FRONTIER_WI_MIN_GAP_WIDTH_M: 0.70
+GLOBAL_FRONTIER_WI_OPEN_SPACE_RELOCATION_ENABLED: true
+GLOBAL_FRONTIER_PASS_POLICY_ENABLED: true
+GLOBAL_FRONTIER_ROOM_PASS_MIN_SECONDS: 6.0
+GLOBAL_FRONTIER_ROOM_PASS_MAX_SECONDS: 8.0
+GLOBAL_FRONTIER_PASS_WALL_BACKED_RAY_M: 2.2
+GLOBAL_FRONTIER_PASS_CORRIDOR_MIN_UNKNOWN_CELLS: 30
 # One positive environment term of the 4-term room vocabulary scores 0.182, so
 # 0.15 means "at least one positive term" (the lab room often only reveals a
 # chair from the doorway).  Absolute value alone is not enough: the best
@@ -552,6 +568,13 @@ GLOBAL_FRONTIER_HEADING_SEMANTIC_OVERRIDE_MIN_MARGIN: 0.40
 # Dwell at the inside point before the U-turn so the detector sees the room
 # from a stable, inward-facing pose.  Kept below the 8-12 s auth budget.
 GLOBAL_FRONTIER_ROOM_SETTLE_SECONDS: 1.0
+GLOBAL_FRONTIER_ROOM_SETTLE_ADAPTIVE_ENABLED: true
+GLOBAL_FRONTIER_ROOM_SETTLE_MIN_SECONDS: 0.5
+GLOBAL_FRONTIER_ROOM_SETTLE_MAX_SECONDS: 2.5
+GLOBAL_FRONTIER_PORTAL_AUTH_ENTRY_GOAL_MARGIN: 0.40
+GLOBAL_FRONTIER_PORTAL_AUTH_COMMIT_IN_PLACE_ENABLED: true
+GLOBAL_FRONTIER_PORTAL_AUTH_EARLY_COMMIT_MIN_SCORE: 0.45
+GLOBAL_FRONTIER_PORTAL_AUTH_EARLY_COMMIT_MIN_MARGIN: 0.25
 # Bounded retries: after this many turn-in-place attempts for the same Portal
 # the override is withdrawn for the rest of the run and the doorway keeps its
 # normal deferral. Set 0 to disable the override entirely.

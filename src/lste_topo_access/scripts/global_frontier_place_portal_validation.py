@@ -269,56 +269,122 @@ def authenticated_place_portal_evidence(node, auth):
     return evidence
 
 
-def duplicate_observation_portal(node, tree, branch, message, context, goal_depth=1.3):
-    """Recognize a GP alias only when SLAM puts it behind an existing cut."""
-    update=getattr(node,'_update_place_partition',None)
-    ledger=getattr(node,'portal_hypothesis_ledger',None)
-    current=getattr(node,'current_physical_place_id',None)
+def duplicate_observation_portal(
+    node, tree, branch, message, context, goal_depth=1.3,
+    required_depth=None, conservative_prefilter=True,
+):
+    """Recognize a GP alias only when SLAM puts it behind an existing cut.
+
+    Strictly limited to deterministic historical rejections:
+    ``visited_entry_side_of_current_place`` and
+    ``duplicate_certified_place_boundary``.  ``known_free_bypass_within_current_place``
+    and ``portal_cut_suspect`` remain post-entry checks so real doors are never
+    pruned by pre-filtering.
+    """
+    update = getattr(node, '_update_place_partition', None)
+    ledger = getattr(node, 'portal_hypothesis_ledger', None)
+    current = getattr(node, 'current_physical_place_id', None)
     if message is None or context is None or not callable(update) or ledger is None or current is None:
         return None
-    source_node=tree.nodes.get(branch.get('node_id'),{})
-    source_xy=source_node.get('physical_xy');gate_xy=branch_gate_xy(branch)
-    width=branch_opening_width(branch)
-    if source_xy is None or gate_xy is None or width is None:return None
-    import math
-    heading=float(branch.get('heading',0.0))
-    destination_xy=(gate_xy[0]+float(goal_depth)*math.cos(heading),gate_xy[1]+float(goal_depth)*math.sin(heading))
+    source_node = tree.nodes.get(branch.get('node_id'), {})
+    source_xy = source_node.get('physical_xy')
+    gate_xy = branch_gate_xy(branch)
+    width = branch_opening_width(branch)
+    if source_xy is None or gate_xy is None or width is None:
+        return None
+    project = _validation_snapshot_projector(node, message, context, source_xy)
+    if project is None:
+        return None
+    source = project(*source_xy)
+    gate = project(*gate_xy)
+    if source is None or gate is None:
+        return None
+    entry_xy = None
+    entry_portal = None
+    if conservative_prefilter:
+        active_room = getattr(node, 'active_semantic_room', None)
+        entry_id = active_room.get('portal_id') if isinstance(active_room, dict) else None
+        if entry_id is not None:
+            cand_entry = ledger.get(entry_id)
+            if (isinstance(cand_entry, dict)
+                    and cand_entry.get('destination_place_id') == current
+                    and cand_entry.get('source_place_id') != current
+                    and cand_entry.get('state') == 'crossed'
+                    and int(cand_entry.get('crossing_count', 0)) > 0
+                    and cand_entry.get('gp_authentication_state') == 'completed'):
+                entry_portal = cand_entry
+                phys_dest = cand_entry.get('physical_destination')
+                if phys_dest is not None:
+                    entry_xy = project(*phys_dest)
+    heading = float(branch.get('heading', 0.0))
     from global_frontier_portal_crossing import portal_section_destination
-    destination_xy=portal_section_destination(gate_xy,destination_xy,
-        (branch.get('map_geometry') or {}).get('physical_bounds'))
-    if destination_xy is None:return None
-    project=_validation_snapshot_projector(node,message,context,source_xy)
-    if project is None:return None
-    source,gate,destination=map(lambda point:project(*point),(source_xy,gate_xy,destination_xy))
-    if any(p is None for p in (source,gate,destination)):return None
-    epoch=getattr(context.components,'epoch',1)
-    result=portal_partition_evidence(context.known_free,float(message.info.resolution),
-        (message.info.origin.position.x,message.info.origin.position.y),source,destination,
-        refine_portal_cut(dict(id=0,gate=gate,destination=destination,width=float(width),bounds=[
-            None if b is None else project(*b)
-            for b in ((branch.get('map_geometry') or {}).get('physical_bounds') or [])]),
-            context.known_free,float(message.info.resolution),
-            (message.info.origin.position.x,message.info.origin.position.y)),
-        getattr(node,'current_place_scope_projected_portals',()),epoch=epoch,
-        current_place_id=current)
-    if result.get('reason') == 'visited_entry_side_of_current_place':
-        portal=ledger.get(result['duplicate_portal_id'])
-        if (portal is not None and portal.get('destination_place_id') == current
-                and portal.get('source_place_id') != current
-                and portal.get('state') == 'crossed'
-                and int(portal.get('crossing_count', 0)) > 0
-                and portal.get('gp_authentication_state') == 'completed'):
-            branch['connection'] = 'return'
-            branch['return_source_place_id'] = current
-            branch['return_destination_place_id'] = portal['source_place_id']
-            branch['return_portal_evidence'] = dict(result)
-            return portal
-        return None
-    if result.get('reason')!='duplicate_certified_place_boundary':return None
-    portal=ledger.get(result['duplicate_portal_id'])
-    if portal is None or portal.get('source_place_id')!=current or portal.get('gp_authentication_state')!='completed':
-        return None
-    return portal
+    raw_bounds = (branch.get('map_geometry') or {}).get('physical_bounds')
+    projected_bounds = [
+        None if b is None else project(*b) for b in (raw_bounds or [])
+    ]
+    resolution = float(message.info.resolution)
+    origin = (message.info.origin.position.x, message.info.origin.position.y)
+    epoch = getattr(context.components, 'epoch', 1)
+    existing = getattr(node, 'current_place_scope_projected_portals', ())
+    probe_depths = [float(goal_depth)]
+    if conservative_prefilter:
+        short_depth = max(
+            0.65,
+            float(required_depth) if required_depth is not None else float(goal_depth) * 0.65,
+        )
+        if short_depth < float(goal_depth) - 0.15:
+            probe_depths.append(short_depth)
+    for probe_depth in probe_depths:
+        destination_xy = (
+            gate_xy[0] + probe_depth * math.cos(heading),
+            gate_xy[1] + probe_depth * math.sin(heading),
+        )
+        destination_xy = portal_section_destination(
+            gate_xy, destination_xy, raw_bounds,
+        )
+        if destination_xy is None:
+            continue
+        destination = project(*destination_xy)
+        if destination is None:
+            continue
+        candidate_cut = refine_portal_cut(
+            dict(
+                id=0, gate=gate, destination=destination,
+                width=float(width), bounds=projected_bounds,
+            ),
+            context.known_free, resolution, origin,
+        )
+        result = portal_partition_evidence(
+            context.known_free, resolution, origin, source, destination,
+            candidate_cut, existing, entry_xy=entry_xy, epoch=epoch,
+            current_place_id=current,
+        )
+        if result.get('reason') == 'visited_entry_side_of_current_place':
+            dup_id = result.get('duplicate_portal_id')
+            portal = ledger.get(dup_id) if dup_id is not None else entry_portal
+            if (portal is not None and portal.get('destination_place_id') == current
+                    and portal.get('source_place_id') != current
+                    and portal.get('state') == 'crossed'
+                    and int(portal.get('crossing_count', 0)) > 0
+                    and portal.get('gp_authentication_state') == 'completed'):
+                branch['connection'] = 'return'
+                branch['return_source_place_id'] = current
+                branch['return_destination_place_id'] = portal['source_place_id']
+                branch['return_portal_evidence'] = dict(result)
+                return portal
+            return None
+        if result.get('reason') == 'duplicate_certified_place_boundary':
+            portal = ledger.get(result['duplicate_portal_id'])
+            if (portal is not None
+                    and portal.get('source_place_id') == current
+                    and portal.get('gp_authentication_state') == 'completed'):
+                return portal
+            return None
+        if int(result.get('destination_label', 0) or 0) > 0:
+            # Primary depth already landed in known-free space without matching
+            # an existing certified boundary; do not fall back to shorter depths.
+            return None
+    return None
 
 
 def authentication_inside_frontiers(node,tree,auth,message,context,raw_frontier):

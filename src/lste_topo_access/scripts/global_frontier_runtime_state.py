@@ -150,6 +150,12 @@ class GlobalFrontierRuntimeStateMixin:
         self.current_task_version = ""
         self.current_mission_id = ""
         self.semantic_place_belief = SemanticPlaceBelief()
+        self.lste_state_code = None
+        self.lste_state_name = ""
+        self.lste_state_stamp = None
+        self.place_pass_since = {}
+        self.place_pass_occluded_checked = set()
+        self.place_pass_exited = set()
         # Target evidence has a stricter identity than generic scene labels:
         # it is bound to the task epoch and may later be attached to a
         # WorkItem/Portal bearing received from Goal Manager.

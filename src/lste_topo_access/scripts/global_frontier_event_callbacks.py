@@ -113,6 +113,12 @@ class GlobalFrontierEventCallbacksMixin:
         self._semantic_last_report = {}
         self._target_belief_last_report = {}
         self._target_belief_geometry_reports = set()
+        self.lste_state_code = None
+        self.lste_state_name = ""
+        self.lste_state_stamp = None
+        self.place_pass_since = {}
+        self.place_pass_occluded_checked = set()
+        self.place_pass_exited = set()
         self.publish_status(
             "semantic_task_updated",
             task_id=task_id or None,
@@ -344,6 +350,39 @@ class GlobalFrontierEventCallbacksMixin:
         if callable(enqueue):
             return enqueue(EventType.DETECTIONS_UPDATED, payload)
         return self.apply_detections(payload)
+
+    def on_lste_state(self, message):
+        """Track /lste/state (PASS/SUSPICIOUS/LOCKED/EXHAUSTED) per Place."""
+        msg_task = str(getattr(message, "task_id", "") or "").strip()
+        cur_task = str(getattr(self, "current_task_id", "") or "").strip()
+        if cur_task and msg_task and msg_task != cur_task:
+            return
+        state_map = {
+            0: "PASS",
+            1: "SUSPICIOUS",
+            2: "LOCKED",
+            3: "EXHAUSTED",
+        }
+        try:
+            code = int(getattr(message, "state", 0))
+        except (TypeError, ValueError):
+            code = 0
+        state_name = state_map.get(code, "PASS")
+        self.lste_state_code = code
+        self.lste_state_name = state_name
+        stamp = self._semantic_stamp(message)
+        self.lste_state_stamp = stamp
+        place_id = getattr(self, "current_physical_place_id", None)
+        if place_id is None:
+            return
+        place_id = int(place_id)
+        pass_since = getattr(self, "place_pass_since", None)
+        if pass_since is None:
+            pass_since = self.place_pass_since = {}
+        if state_name == "PASS":
+            pass_since.setdefault(place_id, float(stamp))
+        elif state_name in ("SUSPICIOUS", "LOCKED"):
+            pass_since.pop(place_id, None)
 
     def on_detections(self, message, portal_observation_context=None):
         """Associate semantic detections with the current physical Place."""

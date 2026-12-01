@@ -296,6 +296,22 @@ class GlobalFrontierCandidateWorkItemMixin:
             audit["normal"] = [round(float(value), 3) for value in normal]
             audit["normal_source"] = normal_source
             selected = None
+            relocate_open_space = bool(
+                getattr(self, "wi_open_space_relocation_enabled", False)
+            )
+            ladder_candidates = []
+            occupied_grid = getattr(request, "occupied", None)
+            known_free_grid = getattr(request, "known_free", None)
+            pose_odom = getattr(self, "pose_odom", None)
+            anchor_cell = None
+            if relocate_open_space and known_free_grid is not None:
+                origin_pos = getattr(getattr(message, "info", None), "origin", None)
+                origin_xy = getattr(origin_pos, "position", None)
+                if origin_xy is not None:
+                    anchor_cell = (
+                        int(math.floor((anchor[1] - float(origin_xy.y)) / resolution)),
+                        int(math.floor((anchor[0] - float(origin_xy.x)) / resolution)),
+                    )
             for strategy, desired in self._viewpoint_ladder(anchor, normal, depth):
                 view_audit = dict(audit)
                 view_audit["strategy"] = strategy
@@ -376,11 +392,52 @@ class GlobalFrontierCandidateWorkItemMixin:
                         report["item_audit"].append(view_audit)
                         reject(view_audit["reason"])
                         continue
-                selected = (
+                cand_tuple = (
                     row, col, x, y, costmap_distance, path_distance, physical,
                     strategy, retry, candidate,
                 )
-                break
+                if not relocate_open_space:
+                    selected = cand_tuple
+                    break
+                # Score open-space clearance, line-of-sight, and heading alignment
+                clearance_m = 0.0
+                if occupied_grid is not None:
+                    occ_arr = np.asarray(occupied_grid, dtype=bool)
+                    r_win = max(2, int(math.ceil(1.2 / resolution)))
+                    r0 = max(0, int(row) - r_win)
+                    r1 = min(occ_arr.shape[0], int(row) + r_win + 1)
+                    c0 = max(0, int(col) - r_win)
+                    c1 = min(occ_arr.shape[1], int(col) + r_win + 1)
+                    occ_rc = np.argwhere(occ_arr[r0:r1, c0:c1])
+                    if occ_rc.size == 0:
+                        clearance_m = 1.2
+                    else:
+                        d2 = (occ_rc[:, 0] + r0 - int(row)) ** 2 + (occ_rc[:, 1] + c0 - int(col)) ** 2
+                        clearance_m = math.sqrt(float(np.min(d2))) * resolution
+                los_ok = True
+                if known_free_grid is not None and anchor_cell is not None:
+                    from global_frontier_topology import grid_line_is_known_free
+                    if (0 <= anchor_cell[0] < known_free_grid.shape[0]
+                            and 0 <= anchor_cell[1] < known_free_grid.shape[1]):
+                        los_ok = bool(grid_line_is_known_free(
+                            known_free_grid, int(row), int(col), int(anchor_cell[0]), int(anchor_cell[1]),
+                        ))
+                heading_pen = 0.0
+                if pose_odom is not None:
+                    try:
+                        ang = math.atan2(y - float(pose_odom.y), x - float(pose_odom.x))
+                        heading_pen = abs(math.atan2(
+                            math.sin(ang - float(pose_odom.theta)),
+                            math.cos(ang - float(pose_odom.theta)),
+                        ))
+                    except (AttributeError, TypeError, ValueError):
+                        heading_pen = 0.0
+                ladder_candidates.append((
+                    (1 if los_ok else 0, round(clearance_m, 2), -round(heading_pen, 2), -path_distance),
+                    cand_tuple,
+                ))
+            if relocate_open_space and ladder_candidates:
+                selected = max(ladder_candidates, key=lambda pair: pair[0])[1]
             if selected is None:
                 # The fixed six-point ladder can collapse several desired
                 # viewpoints onto one reachable grid cell. If that cell has

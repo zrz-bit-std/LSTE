@@ -181,6 +181,38 @@ class GlobalFrontierExplorationConfigurationMixin:
         self.room_turn_soft_limit_deg = max(
             0.0, min(115.0, float(gp("~room_turn_soft_limit_deg", 60.0)))
         )
+        # Straight corridor still wins over a low-score side room unless the
+        # straight arm itself is materially more negative by at least this gap.
+        self.room_turn_straight_score_tolerance = max(
+            0.0, float(gp("~room_turn_straight_score_tolerance", 0.25))
+        )
+        # Conservative pre-filter skips already-certified duplicate/parent
+        # boundaries before entering them while leaving bypass/cut checks
+        # post-entry so real doors are never pruned.
+        self.conservative_portal_prefilter_enabled = str(
+            gp("~conservative_portal_prefilter_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.wi_quality_filter_enabled = str(
+            gp("~wi_quality_filter_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.wi_min_arc_cells = max(1, int(gp("~wi_min_arc_cells", 3)))
+        self.wi_min_support_cells = max(1, int(gp("~wi_min_support_cells", 6)))
+        self.wi_min_gap_width_m = max(0.0, float(gp("~wi_min_gap_width_m", 0.70)))
+        self.wi_open_space_relocation_enabled = str(
+            gp("~wi_open_space_relocation_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.pass_policy_enabled = str(
+            gp("~pass_policy_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.room_pass_min_seconds = max(1.0, float(gp("~room_pass_min_seconds", 6.0)))
+        self.room_pass_max_seconds = max(
+            self.room_pass_min_seconds,
+            float(gp("~room_pass_max_seconds", 8.0)),
+        )
+        self.pass_wall_backed_ray_m = max(0.5, float(gp("~pass_wall_backed_ray_m", 2.2)))
+        self.pass_corridor_min_unknown_cells = max(
+            10, int(gp("~pass_corridor_min_unknown_cells", 30))
+        )
         # Bounded: a failed in-place turn must not be retried forever.  Zero
         # attempts disables the override entirely.
         self.heading_semantic_override_max_attempts = max(

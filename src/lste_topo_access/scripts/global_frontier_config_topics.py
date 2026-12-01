@@ -24,6 +24,7 @@ class GlobalFrontierTopicConfigurationMixin:
         # topological explorer. They never publish geometry or control.
         self.task_topic = gp("~task_topic", "/lste/task")
         self.detections_topic = gp("~detections_topic", "/lste/detections")
+        self.state_topic = gp("~state_topic", "/lste/state")
         self.goal_arbitration_topic = gp(
             "~goal_arbitration_topic", "/lste/goal_arbitration"
         )

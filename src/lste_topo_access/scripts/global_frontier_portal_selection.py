@@ -429,6 +429,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
 
     def _portal_forward_alternatives(
         self, request, portal_sources, with_provenance=False,
+        return_straight_score=False,
     ):
         """Return ``(straight_available, positive_available)`` for this pass.
 
@@ -462,6 +463,8 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         except (TypeError, ValueError):
             min_score = 0.15
         straight = False
+        straight_best_score = None
+        straight_has_unscored = False
         positive = False
         positive_choice = None
         for source in portal_sources.values():
@@ -513,7 +516,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                     hypothesis_key,
                     record.get("destination_place_id"),
                 )
-            if not straight:
+            if (not straight) or return_straight_score:
                 try:
                     delta, _penalty = self._route_heading_penalty(
                         request,
@@ -525,13 +528,31 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                     delta = None
                 if delta is not None and delta <= soft_limit:
                     straight = True
-            if straight and positive and not with_provenance:
+                    if score is not None and math.isfinite(score):
+                        straight_best_score = (
+                            score
+                            if straight_best_score is None
+                            else max(straight_best_score, score)
+                        )
+                    else:
+                        straight_has_unscored = True
+            if (straight and positive
+                    and not with_provenance and not return_straight_score):
                 break
+        effective_straight_score = (
+            None if straight_has_unscored else straight_best_score
+        )
         if with_provenance:
             if positive_choice is None:
+                if return_straight_score:
+                    return straight, positive, None, None, None, effective_straight_score
                 return straight, positive, None, None, None
             score, portal_id, place_id = positive_choice
+            if return_straight_score:
+                return straight, positive, portal_id, place_id, score, effective_straight_score
             return straight, positive, portal_id, place_id, score
+        if return_straight_score:
+            return straight, positive, effective_straight_score
         return straight, positive
 
     def _retire_negative_room_entry(
@@ -751,7 +772,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
             portal_id = int(record.get("id", 0) or 0)
         except (TypeError, ValueError):
             portal_id = 0
-        return distance, -score, portal_id
+        return -score, distance, portal_id
 
     def _restore_portal_entry_record(self, record, now=None):
         """Clear a policy retirement and recreate its durable entry WorkItem."""
@@ -1016,6 +1037,11 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 required=round(min_margin, 4),
                 attempt=int(record.get("heading_override_count", 0) or 0),
             )
+        return self._consume_heading_override_budget(
+            record, now, max_attempts=max_attempts,
+        )
+
+    def _consume_heading_override_budget(self, record, now, *, max_attempts):
         attempts = int(record.get("heading_override_count", 0) or 0)
         # One authorized turn needs several decision passes to materialize a
         # route (fresh map/TF, Navfn, graph transaction).  Counting every pass
@@ -1051,6 +1077,127 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         record["heading_override_count"] = attempts + 1
         record["heading_override_ros"] = now
         return record
+
+    def _portal_has_forward_heading_alternative(self, request, portal_sources):
+        """Return True if any actionable doorway sits within ``max_heading_delta``."""
+        max_delta = getattr(request, "max_heading_delta", None)
+        if max_delta is None:
+            return True
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        for source in portal_sources.values():
+            try:
+                endpoint_row = source.endpoint_row
+                endpoint_col = source.endpoint_col
+                portal_x, portal_y = self.cell_xy(
+                    request.message, endpoint_row, endpoint_col,
+                )
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if portal_x is None or portal_y is None:
+                continue
+            if request.excluded and any(
+                math.hypot(portal_x - old_x, portal_y - old_y) < self.completed_radius
+                for old_x, old_y in request.excluded
+            ):
+                continue
+            try:
+                if self.frontier_is_rejected(portal_x, portal_y, request.now):
+                    continue
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if request.validation is not None:
+                try:
+                    if self.candidate_costmap_distance(
+                        request.validation, portal_x, portal_y,
+                    ) is None:
+                        continue
+                except (AttributeError, TypeError, ValueError):
+                    continue
+            hypothesis_key = getattr(source, "hypothesis_id", None)
+            record = {}
+            if ledger is not None and hypothesis_key is not None:
+                record = ledger.get(hypothesis_key) or {}
+            if not self._portal_alternative_is_actionable(
+                record, record.get("destination_place_id"),
+            ):
+                continue
+            try:
+                delta, _penalty = self._route_heading_penalty(
+                    request, (endpoint_row, endpoint_col), (portal_x, portal_y),
+                )
+                delta = abs(float(delta))
+            except (AttributeError, TypeError, ValueError):
+                delta = None
+            if delta is not None and delta <= max_delta:
+                return True
+        return False
+
+    def _portal_last_resort_heading_override(
+        self, source, route_heading_delta, now=0.0, *,
+        preferred_portal_id=None, has_forward_alternative=False,
+        room_best=None, room_score=None,
+    ):
+        """Break heading deadlocks when no forward doorway exists.
+
+        Finishing the last doorway authentication leaves the robot facing
+        ~175-180 deg away from that doorway.  If that doorway is the graph
+        planner's selected top-ranked entry (or the best remaining doorway when
+        all actionable portals lie behind ``max_heading_delta``), authorize a
+        bounded in-place turn even when its semantic score is below the normal
+        positive override floor.
+        """
+        if not getattr(self, "heading_semantic_override_enabled", False):
+            return None, None
+        try:
+            max_attempts = int(
+                getattr(self, "heading_semantic_override_max_attempts", 0)
+            )
+        except (TypeError, ValueError):
+            max_attempts = 0
+        if max_attempts <= 0:
+            return None, None
+        try:
+            delta = abs(float(route_heading_delta))
+        except (TypeError, ValueError):
+            return None, None
+        if delta > math.radians(180.5):
+            return None, None
+        portal_id = getattr(source, "hypothesis_id", None)
+        if portal_id is None:
+            return None, None
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        getter = getattr(ledger, "get", None)
+        if not callable(getter):
+            return None, None
+        record = getter(portal_id)
+        if not isinstance(record, dict):
+            return None, None
+        if record.get("exploration_suppressed"):
+            return None, None
+        if record.get("destination_place_id") is None:
+            return None, None
+        is_preferred = (
+            preferred_portal_id is not None
+            and int(portal_id) == int(preferred_portal_id)
+        )
+        if is_preferred:
+            override_reason = "preferred_portal_heading_recovery"
+        else:
+            if has_forward_alternative:
+                return None, None
+            if str(record.get("gp_authentication_state", "")).strip().lower() != "completed":
+                return None, None
+            if (room_best is not None and room_score is not None
+                    and math.isfinite(room_best) and math.isfinite(room_score)
+                    and float(room_score) < float(room_best) - 1e-6):
+                return None, None
+            override_reason = "last_resort_no_forward_portal"
+        authorized = self._consume_heading_override_budget(
+            record, now, max_attempts=max_attempts,
+        )
+        if authorized is None:
+            return None, None
+        return authorized, override_reason
 
     def _select_context_portal_transition(
         self, request, context, portal_sources,
@@ -1090,6 +1237,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         # Lazily computed: (straight, positive) alternatives among the other
         # candidates.  A negative side room is only skipped when one exists.
         forward_alternatives = None
+        has_forward_heading_alternative = None
         # Same-junction score ranking, used by the "clearly better" heading
         # override.  A room that only wins a tie is not worth a U-turn.
         room_best, room_second = self._portal_room_score_ranking(
@@ -1253,15 +1401,34 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                     route_heading_delta, room_score):
                 if forward_alternatives is None:
                     forward_alternatives = self._portal_forward_alternatives(
-                        request, portal_sources, with_provenance=True)
+                        request, portal_sources,
+                        with_provenance=True, return_straight_score=True,
+                    )
                 (
                     straight_available,
                     positive_available,
                     positive_portal_id,
                     positive_place_id,
                     positive_score,
+                    straight_score,
                 ) = forward_alternatives
-                if straight_available or positive_available:
+                try:
+                    straight_tolerance = float(
+                        getattr(self, "room_turn_straight_score_tolerance", 0.25)
+                    )
+                except (TypeError, ValueError):
+                    straight_tolerance = 0.25
+                straight_justifies_skip = bool(
+                    straight_available
+                    and (
+                        straight_score is None
+                        or room_score is None
+                        or not math.isfinite(straight_score)
+                        or not math.isfinite(room_score)
+                        or (float(room_score) - float(straight_score)) < straight_tolerance
+                    )
+                )
+                if straight_justifies_skip or positive_available:
                     # Going straight needs no evidence; turning into a room
                     # does, but only while the corridor ahead is still usable.
                     self.last_portal_negative_turn_rejected = int(
@@ -1298,10 +1465,27 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                         room_second
                         if abs(room_score - room_best) < 1e-9 else room_best
                     )
+                override_reason = "semantic_margin"
                 override = self._portal_semantic_heading_override(
                     source, route_heading_delta, request.now,
                     runner_up_score=runner_up,
                 )
+                if override is None:
+                    if has_forward_heading_alternative is None:
+                        has_forward_heading_alternative = (
+                            self._portal_has_forward_heading_alternative(
+                                request, portal_sources,
+                            )
+                        )
+                    override, override_reason = (
+                        self._portal_last_resort_heading_override(
+                            source, route_heading_delta, request.now,
+                            preferred_portal_id=preferred_portal_id,
+                            has_forward_alternative=has_forward_heading_alternative,
+                            room_best=room_best,
+                            room_score=room_score,
+                        )
+                    )
                 if override is None:
                     self.last_portal_heading_rejected += 1
                     rejected_notes.append(self._note_portal_deferral(
@@ -1317,11 +1501,13 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 override_signature = (
                     int(override.get("id", 0)),
                     round(math.degrees(route_heading_delta), 1),
+                    override_reason,
                 )
                 if override_signature != getattr(
                     self, "_portal_heading_override_signature", None
                 ):
                     self._portal_heading_override_signature = override_signature
+                    raw_override_score = override.get("semantic_score")
                     self.publish_status(
                         "portal_heading_override",
                         portal_id=int(override["id"]),
@@ -1329,10 +1515,14 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                         heading_delta_deg=round(
                             math.degrees(route_heading_delta), 2
                         ),
-                        semantic_score=float(override.get("semantic_score")),
+                        semantic_score=(
+                            None if raw_override_score is None
+                            else float(raw_override_score)
+                        ),
                         attempt=int(
                             override.get("heading_override_count", 0) or 0
                         ),
+                        override_reason=override_reason,
                     )
 
             information = self.frontier_information(
@@ -1572,11 +1762,17 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                     if hypothesis is not None
                     else (int(identity_row), int(identity_col))
                 )
+                if room_score is not None and math.isfinite(room_score):
+                    task_relevance_value = float(room_score)
+                    if task_relevant and not room_task_relevant:
+                        task_relevance_value = max(task_relevance_value, 1.0)
+                else:
+                    task_relevance_value = 1.0 if task_relevant else 0.0
                 decision_candidate = PortalDecisionCandidate(
                     candidate_id=candidate_id,
                     category=decision_category,
                     evidence=PortalDecisionEvidence(
-                        task_relevance=1.0 if task_relevant else 0.0,
+                        task_relevance=task_relevance_value,
                         novelty=1.0 if destination_unobserved else 0.0,
                         information_gain=float(information),
                         # The route has already passed the hard costmap and
@@ -1587,6 +1783,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                         risk=0.0,
                     ),
                     tie_break_key=(
+                        -round(float(task_relevance_value), 4),
                         candidate_id,
                         round(float(portal_x), 3),
                         round(float(portal_y), 3),

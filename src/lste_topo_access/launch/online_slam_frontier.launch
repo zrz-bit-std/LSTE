@@ -164,7 +164,26 @@
   <arg name="heading_semantic_override_min_score" default="0.15"/>
   <arg name="heading_semantic_override_min_margin" default="0.40"/>
   <arg name="room_turn_soft_limit_deg" default="60.0"/>
+  <arg name="room_turn_straight_score_tolerance" default="0.25"/>
+  <arg name="conservative_portal_prefilter_enabled" default="true"/>
+  <arg name="wi_quality_filter_enabled" default="true"/>
+  <arg name="wi_min_arc_cells" default="3"/>
+  <arg name="wi_min_support_cells" default="6"/>
+  <arg name="wi_min_gap_width_m" default="0.70"/>
+  <arg name="wi_open_space_relocation_enabled" default="true"/>
+  <arg name="pass_policy_enabled" default="true"/>
+  <arg name="room_pass_min_seconds" default="6.0"/>
+  <arg name="room_pass_max_seconds" default="8.0"/>
+  <arg name="pass_wall_backed_ray_m" default="2.2"/>
+  <arg name="pass_corridor_min_unknown_cells" default="30"/>
   <arg name="room_view_settle_seconds" default="1.0"/>
+  <arg name="room_view_settle_adaptive_enabled" default="true"/>
+  <arg name="room_view_settle_min_seconds" default="0.5"/>
+  <arg name="room_view_settle_max_seconds" default="2.5"/>
+  <arg name="portal_auth_entry_goal_margin" default="0.40"/>
+  <arg name="portal_auth_commit_in_place_enabled" default="true"/>
+  <arg name="portal_auth_early_commit_min_score" default="0.45"/>
+  <arg name="portal_auth_early_commit_min_margin" default="0.25"/>
   <arg name="heading_semantic_override_max_attempts" default="2"/>
   <arg name="heading_semantic_override_hold_seconds" default="8.0"/>
   <!-- Reuse the bridge's transition envelopes for successor selection. The
@@ -293,7 +312,26 @@
     <param name="heading_semantic_override_min_score" value="$(arg heading_semantic_override_min_score)"/>
     <param name="heading_semantic_override_min_margin" value="$(arg heading_semantic_override_min_margin)"/>
     <param name="room_turn_soft_limit_deg" value="$(arg room_turn_soft_limit_deg)"/>
+    <param name="room_turn_straight_score_tolerance" value="$(arg room_turn_straight_score_tolerance)"/>
+    <param name="conservative_portal_prefilter_enabled" value="$(arg conservative_portal_prefilter_enabled)"/>
+    <param name="wi_quality_filter_enabled" value="$(arg wi_quality_filter_enabled)"/>
+    <param name="wi_min_arc_cells" value="$(arg wi_min_arc_cells)"/>
+    <param name="wi_min_support_cells" value="$(arg wi_min_support_cells)"/>
+    <param name="wi_min_gap_width_m" value="$(arg wi_min_gap_width_m)"/>
+    <param name="wi_open_space_relocation_enabled" value="$(arg wi_open_space_relocation_enabled)"/>
+    <param name="pass_policy_enabled" value="$(arg pass_policy_enabled)"/>
+    <param name="room_pass_min_seconds" value="$(arg room_pass_min_seconds)"/>
+    <param name="room_pass_max_seconds" value="$(arg room_pass_max_seconds)"/>
+    <param name="pass_wall_backed_ray_m" value="$(arg pass_wall_backed_ray_m)"/>
+    <param name="pass_corridor_min_unknown_cells" value="$(arg pass_corridor_min_unknown_cells)"/>
     <param name="room_view_settle_seconds" value="$(arg room_view_settle_seconds)"/>
+    <param name="room_view_settle_adaptive_enabled" value="$(arg room_view_settle_adaptive_enabled)"/>
+    <param name="room_view_settle_min_seconds" value="$(arg room_view_settle_min_seconds)"/>
+    <param name="room_view_settle_max_seconds" value="$(arg room_view_settle_max_seconds)"/>
+    <param name="portal_auth_entry_goal_margin" value="$(arg portal_auth_entry_goal_margin)"/>
+    <param name="portal_auth_commit_in_place_enabled" value="$(arg portal_auth_commit_in_place_enabled)"/>
+    <param name="portal_auth_early_commit_min_score" value="$(arg portal_auth_early_commit_min_score)"/>
+    <param name="portal_auth_early_commit_min_margin" value="$(arg portal_auth_early_commit_min_margin)"/>
     <param name="heading_semantic_override_max_attempts" value="$(arg heading_semantic_override_max_attempts)"/>
     <param name="heading_semantic_override_hold_seconds" value="$(arg heading_semantic_override_hold_seconds)"/>
     <param name="successor_smooth_heading_limit_deg" value="$(arg successor_smooth_heading_limit_deg)"/>
