@@ -31,12 +31,7 @@ def save(path, value):
 
 
 def locked_state(records):
-    """Return the first perception LOCKED event in one metrics batch.
-
-    The campaign contract is stricter than the search node: the perception
-    state machine reaching LOCKED is task success, so the attempt ends without
-    waiting for the follow/done dwell window.
-    """
+    """Return the first perception LOCKED event in one metrics batch."""
     for event, data in records:
         if event != "state_change":
             continue
@@ -45,6 +40,16 @@ def locked_state(records):
                 return data
         except (TypeError, ValueError):
             continue
+    return None
+
+
+def task_done_event(records, done_record=None):
+    """Return the task_done completion event from metrics or state.jsonl."""
+    for event, data in records:
+        if event == "task_done" and isinstance(data, dict) and data.get("value") is True:
+            return data
+    if isinstance(done_record, dict) and done_record.get("value") is True:
+        return done_record
     return None
 
 
@@ -267,12 +272,10 @@ def run_attempt(campaign, number, args, config):
                 if (
                     state_record is not None
                     and int(state_record.get("state", -1)) == 2
-                    and result["status"] != "success"
                 ):
-                    result.update(status="success", reason="target_locked",
-                                  completion_event=state_record,
-                                  locked_event=state_record,
-                                  locked_source="state_recorder")
+                    result.setdefault("locked_event", state_record)
+                    result.setdefault("locked_source", "state_recorder")
+                done_record = read_latest_json_line(state_path, "task_done")
                 records, offset = read_new_records(metrics, offset)
                 if records:
                     last_parsed = now
@@ -312,13 +315,14 @@ def run_attempt(campaign, number, args, config):
                                 0.0, time.time() - data["_wall"]
                             )
                             watch.observe(data["pose"], observed)
-                    if event == "task_done" and data.get("value") is True:
-                        result.update(status="success", completion_event=data)
+                done_evt = task_done_event(records, done_record=done_record)
+                if done_evt is not None and result["status"] != "success":
+                    result.update(status="success", reason="task_done",
+                                  completion_event=done_evt)
                 locked = locked_state(records)
-                if locked is not None and result["status"] != "success":
-                    # Perception LOCKED is the campaign success criterion.
-                    result.update(status="success", reason="target_locked",
-                                  completion_event=locked, locked_event=locked)
+                if locked is not None:
+                    result.setdefault("locked_event", locked)
+                    result.setdefault("locked_source", "metrics")
                 elapsed_total = time.monotonic() - started
                 if result["status"] == "success":
                     break

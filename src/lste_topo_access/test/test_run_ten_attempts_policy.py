@@ -1,4 +1,4 @@
-"""Campaign contract: perception LOCKED ends an attempt as success."""
+"""Campaign contract: task_done ends an attempt while LOCKED is recorded diagnostically."""
 
 import json
 from pathlib import Path
@@ -125,3 +125,79 @@ class MetricsReaderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TaskDoneCompletionContractTest(unittest.TestCase):
+    def test_locked_without_task_done_does_not_complete(self):
+        records = [
+            ("state_change", {"state": 2, "current": "2:Locked"}),
+        ]
+        self.assertIsNotNone(campaign.locked_state(records))
+        self.assertIsNone(campaign.task_done_event(records))
+
+    def test_task_done_from_metrics_or_state_completes(self):
+        evt = campaign.task_done_event([("task_done", {"value": True, "ros_time": 12.0})])
+        self.assertEqual(evt["ros_time"], 12.0)
+        evt2 = campaign.task_done_event([], done_record={"kind": "task_done", "value": True, "ros_time": 15.0})
+        self.assertEqual(evt2["ros_time"], 15.0)
+
+    def test_audit_requires_task_done_for_success(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            d = Path(directory)
+            run = "20261201_000001"
+            metrics = d / (run + "_navigation_metrics.log")
+            metrics.write_text(
+                _metric_line(1.0, [15.0, 8.9], event="run_start")
+                + _metric_line(10.0, [15.5, 8.9], event="sample")
+            )
+            state_path = d / (run + "_state.jsonl")
+            state_path.write_text(
+                json.dumps({"kind": "state", "wall": 100.0, "ros": 10.0, "state": 2}) + "\n"
+            )
+            res_path = d / "attempt_result.json"
+            res_path.write_text(json.dumps({
+                "run": run, "attempt": 1, "status": "failed",
+                "reason": "campaign_ended",
+                "wall_seconds_including_startup": 100.0,
+                "max_total_seconds": 3600.0,
+                "source_log": str(metrics),
+                "state_recording": str(state_path),
+            }))
+            out_path = d / "audit.json"
+            subprocess.check_call([
+                sys.executable,
+                str(TOOLS / "audit_search_attempt.py"),
+                "--attempt-result", str(res_path),
+                "--out", str(out_path),
+            ])
+            aud = json.loads(out_path.read_text())
+            self.assertFalse(aud["task_success"])
+            self.assertEqual(aud["verdict"], "task_failure")
+            self.assertTrue(aud["locked_seen"])
+            self.assertTrue(aud["completion"]["locked_only_success"])
+
+            # Now add task_done=True and verify verdict becomes success.
+            metrics.write_text(
+                _metric_line(1.0, [15.0, 8.9], event="run_start")
+                + _metric_line(10.0, [15.5, 8.9], event="sample")
+                + _metric_line(12.0, None, event="task_done").replace("}", ', "value": true}')
+            )
+            res_path.write_text(json.dumps({
+                "run": run, "attempt": 1, "status": "success",
+                "reason": "task_done",
+                "wall_seconds_including_startup": 100.0,
+                "max_total_seconds": 3600.0,
+                "source_log": str(metrics),
+                "state_recording": str(state_path),
+            }))
+            subprocess.check_call([
+                sys.executable,
+                str(TOOLS / "audit_search_attempt.py"),
+                "--attempt-result", str(res_path),
+                "--out", str(out_path),
+            ])
+            aud2 = json.loads(out_path.read_text())
+            self.assertTrue(aud2["task_success"])
+            self.assertEqual(aud2["verdict"], "success")
+            self.assertFalse(aud2["completion"]["locked_only_success"])

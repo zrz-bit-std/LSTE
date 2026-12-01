@@ -334,7 +334,7 @@ def main():
                             and str(result.get("reason", "")).startswith("stationary_over_"))
                    and not (result.get("status") == "failed"
                             and str(result.get("reason", "")).startswith("total_over_")))
-    task_success = (bool(done) or locked_seen) and timing_pass
+    task_success = bool(done) and timing_pass
     structural_checks = {
         "traversed_openings": len(traversed),
         "route_openings_crossed": sorted(ROUTE_GATES & set(traversed)),
