@@ -603,6 +603,21 @@ class GlobalFrontierPortalArrivalCommitMixin:
             live = get_record(portal_id)
         if isinstance(live, dict):
             live["semantic_entry_work_item_id"] = int(entry_id)
+        clear_fn = getattr(self, "clear_rejected_frontiers_near", None)
+        if callable(clear_fn):
+            pts = [record.get("map_destination"), record.get("map_gate")]
+            tx = getattr(self, "transform_xy", None)
+            if callable(tx):
+                for val in (
+                    record.get("physical_destination"),
+                    record.get("physical_gate"),
+                    gate,
+                ):
+                    if isinstance(val, (list, tuple)) and len(val) >= 2:
+                        mxy = tx("map", "odom", float(val[0]), float(val[1]))
+                        if mxy is not None:
+                            pts.append(mxy)
+            clear_fn(pts)
         self.publish_status(
             "portal_entry_work_item_promoted",
             portal_id=int(portal_id),

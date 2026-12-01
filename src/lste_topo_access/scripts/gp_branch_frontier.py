@@ -788,6 +788,10 @@ class GPBranchFrontierMixin:
             from global_frontier_portal_authentication import JunctionDoorwayAuthentication
             task = JunctionDoorwayAuthentication(node_id, settle_seconds=1.0)
             self.portal_authentication_by_node[int(node_id)] = task
+        if getattr(task, "source_place_id", None) is None:
+            cur_place = getattr(self, "current_physical_place_id", None)
+            if cur_place is not None:
+                task.source_place_id = int(cur_place)
         self.junction_portal_authentication = task
         # Different GP node IDs can describe the same physical junction.
         # Reuse only a certified Portal proven by the current SLAM gate cuts;
@@ -887,12 +891,18 @@ class GPBranchFrontierMixin:
                 if callable(finalize):
                     finalize(task, now=now)
         branches = []
+        cur_place_for_branch = getattr(self, "current_physical_place_id", None)
         for branch_id in node.get("branch_ids", ()):
             branch = tree.branches.get(branch_id)
             if (branch is None or branch.get("state") in (
                     "superseded", "authentication_failed", "authenticated")
                     or branch.get("connection") == "return"):
                 continue
+            if (
+                branch.get("source_place_id") is None
+                and cur_place_for_branch is not None
+            ):
+                branch["source_place_id"] = int(cur_place_for_branch)
             if (not branch.get("stable")
                     or branch.get("passability") not in ("open", "unknown")):
                 continue
@@ -964,12 +974,22 @@ class GPBranchFrontierMixin:
         # GP owns the whole observation/authentication phase. Retire any
         # ordinary local/probe route before dispatching its first branch goal;
         # otherwise a durable probe lease can steal a return-to-junction leg.
+        current_place = getattr(self, "current_physical_place_id", None)
+        suspended_src = getattr(task, "suspended_source_place_id", None)
+        returned_to_junction_place = (
+            active_room is None
+            if suspended_src is None
+            else (
+                current_place is not None
+                and int(current_place) == int(suspended_src)
+            )
+        )
         if (
             task.branches
             and task.phase == "suspended_for_commit"
             and task.active_branch_id is None
             and not task.all_finished()
-            and active_room is None
+            and returned_to_junction_place
         ):
             task.phase = "watching"
             task.signature_since = float(now)
@@ -1827,10 +1847,40 @@ class GPBranchFrontierMixin:
                         canonical_branch_id=int(duplicate["id"]),
                         evidence="canonical_portal_ledger_same_source_place_and_gate",
                     )
+        if isinstance(result, dict):
+            clear_fn = getattr(self, "clear_rejected_frontiers_near", None)
+            if callable(clear_fn):
+                pts = [result.get("map_destination"), result.get("map_gate")]
+                tx = getattr(self, "transform_xy", None)
+                if callable(tx):
+                    for key in ("physical_destination", "physical_gate"):
+                        val = result.get(key)
+                        if isinstance(val, (list, tuple)) and len(val) >= 2:
+                            mxy = tx("map", "odom", float(val[0]), float(val[1]))
+                            if mxy is not None:
+                                pts.append(mxy)
+                clear_fn(pts)
         return result
 
-    def _portal_authentication_route_candidate(self, message, steps, auth):
+    def _portal_authentication_route_candidate(self, message, steps, auth, now=None):
         """Compile one authentication phase through the existing Navfn route."""
+        is_rejected_fn = getattr(self, "frontier_is_rejected", None)
+        def _goal_rejected(xy):
+            if xy is None or now is None or auth.state != "entering":
+                return False
+            rej = getattr(self, "rejected_frontiers", None)
+            if rej is not None:
+                timeout = float(getattr(self, "rejected_timeout", 180.0) or 180.0)
+                gx, gy = float(xy[0]), float(xy[1])
+                return any(
+                    float(now) - float(ts) <= timeout
+                    and math.hypot(gx - float(rx), gy - float(ry)) < 0.12
+                    for ts, rx, ry in rej
+                )
+            if callable(is_rejected_fn):
+                return bool(is_rejected_fn(float(xy[0]), float(xy[1]), float(now)))
+            return False
+
         return_recovery_fallback = bool(
             auth.state == "returning"
             and (getattr(auth, "return_recovery_blocked", False)
@@ -1874,7 +1924,12 @@ class GPBranchFrontierMixin:
             if goal_map is None:
                 return None
             cell = self.xy_to_grid_cell(message, *goal_map)
-        if return_recovery_fallback or cell is None or steps[cell] < 0:
+        if (
+            return_recovery_fallback
+            or cell is None
+            or steps[cell] < 0
+            or _goal_rejected(goal_map)
+        ):
             # After repeated no-progress returns, keep the authentication
             # obligation active but force a newly selected Navfn-reachable
             # source-side waypoint. Do not leave a returning branch with no
@@ -1899,6 +1954,9 @@ class GPBranchFrontierMixin:
                     locked_approach = reproject_locked_entry_goal(
                         self.transform_xy, frame, locked_approach_odom,
                     )
+                    if _goal_rejected(locked_approach):
+                        auth.entry_approach_goal_odom = None
+                        locked_approach = None
                     locked_cell = (None if locked_approach is None else
                                    self.xy_to_grid_cell(message, *locked_approach))
                     if locked_cell is not None and steps[locked_cell] >= 0:
@@ -1913,6 +1971,20 @@ class GPBranchFrontierMixin:
                             points, gate_map, destination_map, goal_map, minimum_depth,
                             max_lateral=half_width,
                         )
+                        if nearest_inside is not None and _goal_rejected(points[nearest_inside]):
+                            keep_idx = [
+                                i for i in range(len(points))
+                                if not _goal_rejected(points[i])
+                            ]
+                            if keep_idx:
+                                sub_pts = points[keep_idx]
+                                sub_sel = select_reachable_interior_goal(
+                                    sub_pts, gate_map, destination_map, goal_map,
+                                    minimum_depth, max_lateral=half_width,
+                                )
+                                nearest_inside = None if sub_sel is None else keep_idx[sub_sel]
+                            else:
+                                nearest_inside = None
                         if nearest_inside is not None:
                             cell = int(reachable[nearest_inside, 0]), int(reachable[nearest_inside, 1])
                             fallback_goal = points[nearest_inside]
@@ -1936,17 +2008,43 @@ class GPBranchFrontierMixin:
                             ))),
                         )
                         extended_cell = self.xy_to_grid_cell(message, *extended_goal)
-                        if extended_cell is not None and steps[extended_cell] >= 0:
+                        if (
+                            extended_cell is not None
+                            and steps[extended_cell] >= 0
+                            and not _goal_rejected(extended_goal)
+                        ):
                             cell = extended_cell
                             fallback_goal = extended_goal
                         else:
                             # Use the reachable map cell to anchor Navfn, while
                             # asking the local point-cloud planner for one small
                             # collision-checked step into the already-open portal.
-                            cell = anchor_cell
-                            fallback_goal = advance_goal_along_portal_axis(
+                            extruded_goal = advance_goal_along_portal_axis(
                                 anchor_goal, gate_map, destination_map, 0.25,
                             )
+                            if not _goal_rejected(extruded_goal):
+                                cell = anchor_cell
+                                fallback_goal = extruded_goal
+                            elif not _goal_rejected(anchor_goal):
+                                cell = anchor_cell
+                                fallback_goal = anchor_goal
+                            else:
+                                keep_idx = [
+                                    i for i in range(len(points))
+                                    if not _goal_rejected(points[i])
+                                ]
+                                if keep_idx:
+                                    sub_pts = points[keep_idx]
+                                    sub_sel = select_reachable_approach_goal(
+                                        sub_pts, gate_map, destination_map, current,
+                                    )
+                                    if sub_sel is not None:
+                                        orig_idx = keep_idx[sub_sel]
+                                        cell = int(reachable[orig_idx, 0]), int(reachable[orig_idx, 1])
+                                        fallback_goal = points[orig_idx]
+                                if fallback_goal is None:
+                                    auth.entry_approach_goal_odom = None
+                                    return None
                         goal_odom_locked = self.transform_xy("odom", frame, *fallback_goal)
                         if goal_odom_locked is not None:
                             auth.entry_approach_goal_odom = tuple(float(v) for v in goal_odom_locked)
@@ -2109,15 +2207,28 @@ class GPBranchFrontierMixin:
                         return_retry_count=int(getattr(auth, "return_retry_count", 0)),
                     )
                 else:
-                    nearest = int(np.argmin(np.sum(
-                        (points - np.asarray(goal_map)) ** 2, axis=1,
-                    )))
+                    keep_idx = [
+                        i for i in range(len(points))
+                        if not _goal_rejected(points[i])
+                    ]
+                    if keep_idx:
+                        sub_pts = points[keep_idx]
+                        sub_nearest = int(np.argmin(np.sum(
+                            (sub_pts - np.asarray(goal_map)) ** 2, axis=1,
+                        )))
+                        nearest = keep_idx[sub_nearest]
+                    else:
+                        nearest = int(np.argmin(np.sum(
+                            (points - np.asarray(goal_map)) ** 2, axis=1,
+                        )))
                     cell = int(reachable[nearest, 0]), int(reachable[nearest, 1])
                     fallback_goal = points[nearest]
             goal_map = (float(fallback_goal[0]), float(fallback_goal[1]))
             fallback_goal_odom = self.transform_xy("odom", frame, *goal_map)
             if fallback_goal_odom is not None:
                 goal_odom = (float(fallback_goal_odom[0]), float(fallback_goal_odom[1]))
+        if auth.state == "entering" and _goal_rejected(goal_map):
+            return None
         distance = max(0.0, float(steps[cell])) * float(message.info.resolution)
         route_kind = (
             "frontier_turn_connector" if auth.state == "turning"
@@ -2154,4 +2265,4 @@ class GPBranchFrontierMixin:
             # pass, after the usual ingress gate. Do not mint an undispatched
             # successor lease while the exact predecessor ACK is still pending.
             return None
-        return self._portal_authentication_route_candidate(message, steps, auth)
+        return self._portal_authentication_route_candidate(message, steps, auth, now=now)

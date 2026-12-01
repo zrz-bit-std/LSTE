@@ -682,15 +682,32 @@ class GlobalFrontierSelectionContextMixin:
                             and int(rec.get("crossing_count", 0) or 0) == 0
                         ):
                             uncrossed.append(rec.get("id"))
+                tasks_by_node = getattr(self, "portal_authentication_by_node", None) or {}
+                place_node_ids = {
+                    int(nid) for nid, t in tasks_by_node.items()
+                    if (
+                        getattr(t, "source_place_id", None) == int(source_place_id)
+                        or getattr(t, "suspended_source_place_id", None) == int(source_place_id)
+                    )
+                }
                 gp_tree = getattr(self, "gp_exploration_tree", None)
                 pending_gp = []
                 if gp_tree is not None:
                     for b in gp_tree.branches.values():
                         if (
-                            isinstance(b, dict)
-                            and b.get("authentication_state") == "pending"
+                            not isinstance(b, dict)
+                            or b.get("authentication_state") != "pending"
                         ):
-                            pending_gp.append(b.get("id"))
+                            continue
+                        b_place = b.get("source_place_id")
+                        b_node = b.get("node_id")
+                        if b_place is not None:
+                            if int(b_place) != int(source_place_id):
+                                continue
+                        elif tasks_by_node:
+                            if b_node is None or int(b_node) not in place_node_ids:
+                                continue
+                        pending_gp.append(b.get("id"))
                 occluded_done = int(source_place_id) in getattr(
                     self, "place_pass_occluded_checked", (),
                 )
@@ -714,6 +731,28 @@ class GlobalFrontierSelectionContextMixin:
                         getattr(self, "pass_corridor_min_unknown_cells", 30)
                     ),
                 )
+                pass_sigs = getattr(self, "_pass_policy_last_sig_by_place", None)
+                if pass_sigs is None:
+                    pass_sigs = self._pass_policy_last_sig_by_place = {}
+                pass_sig = (
+                    str(policy["mode"]),
+                    bool(policy["fast_exit"]),
+                    bool(policy["corridor_extending"]),
+                    len(policy["prune_indices"]),
+                )
+                if pass_sigs.get(int(source_place_id)) != pass_sig:
+                    pass_sigs[int(source_place_id)] = pass_sig
+                    pub = getattr(self, "publish_status", None)
+                    if callable(pub):
+                        pub(
+                            "place_pass_policy_evaluated",
+                            place_id=int(source_place_id),
+                            mode=str(policy["mode"]),
+                            fast_exit=bool(policy["fast_exit"]),
+                            corridor_extending=bool(policy["corridor_extending"]),
+                            pass_duration_s=round(float(pass_dur), 2),
+                            pruned_count=len(policy["prune_indices"]),
+                        )
                 if policy["mode"] == "room_pass_occluded_check":
                     checked = getattr(self, "place_pass_occluded_checked", None)
                     if checked is None:

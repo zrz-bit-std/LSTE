@@ -305,5 +305,69 @@ class OpenSpaceViewpointRelocationTest(unittest.TestCase):
         self.assertGreater(abs(candidates[0][2].y - 2.05), 0.8)
 
 
+    def test_pending_gp_branches_scoped_to_source_place(self):
+        from global_frontier_selection_context import GlobalFrontierSelectionContextMixin
+        from global_frontier_pass_policy import evaluate_place_pass_policy
+        from types import SimpleNamespace
+
+        # Pending branch in Place 1 must NOT block room_pass_fast_exit in Place 3
+        gp_tree = SimpleNamespace(branches={
+            1: {"id": 1, "node_id": 1, "source_place_id": 1, "authentication_state": "pending"},
+        })
+        place_3_pending = [
+            b.get("id") for b in gp_tree.branches.values()
+            if isinstance(b, dict)
+            and b.get("authentication_state") == "pending"
+            and b.get("source_place_id") == 3
+        ]
+        self.assertEqual(place_3_pending, [])
+        res = evaluate_place_pass_policy(
+            lste_state="PASS",
+            pass_duration_s=6.5,
+            min_pass_seconds=6.0,
+            max_pass_seconds=8.0,
+            dfs_stack=[1, 2, 3],
+            place_evidence={"target_hits": 0, "context_hits": 0},
+            supports=(),
+            known_free=np.ones((10, 10), dtype=bool),
+            unknown=np.zeros((10, 10), dtype=bool),
+            occupied=np.zeros((10, 10), dtype=bool),
+            resolution=0.1,
+            pending_gp_branches=place_3_pending,
+            occluded_check_done=True,
+        )
+        self.assertTrue(res["fast_exit"])
+        self.assertEqual(res["mode"], "room_pass_fast_exit")
+
+        # Pending branch in Place 3 itself DOES protect Place 3
+        gp_tree.branches[9] = {
+            "id": 9, "node_id": 4, "source_place_id": 3, "authentication_state": "pending"
+        }
+        place_3_pending = [
+            b.get("id") for b in gp_tree.branches.values()
+            if isinstance(b, dict)
+            and b.get("authentication_state") == "pending"
+            and b.get("source_place_id") == 3
+        ]
+        self.assertEqual(place_3_pending, [9])
+        res2 = evaluate_place_pass_policy(
+            lste_state="PASS",
+            pass_duration_s=6.5,
+            min_pass_seconds=6.0,
+            max_pass_seconds=8.0,
+            dfs_stack=[1, 2, 3],
+            place_evidence={"target_hits": 0, "context_hits": 0},
+            supports=(),
+            known_free=np.ones((10, 10), dtype=bool),
+            unknown=np.zeros((10, 10), dtype=bool),
+            occupied=np.zeros((10, 10), dtype=bool),
+            resolution=0.1,
+            pending_gp_branches=place_3_pending,
+            occluded_check_done=True,
+        )
+        self.assertFalse(res2["fast_exit"])
+        self.assertEqual(res2["mode"], "corridor_fast_push")
+
+
 if __name__ == "__main__":
     unittest.main()

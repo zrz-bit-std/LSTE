@@ -757,6 +757,8 @@ class JunctionDoorwayAuthentication:
         # have no deadline: a node whose branches could never be entered kept
         # the ordinary route retired forever (run 20261031_165652, node 5).
         self.watching_since = None
+        self.source_place_id = None
+        self.suspended_source_place_id = None
 
     def expire_unstartable(self, now, timeout):
         """Conclude an observation period that can never start a branch.
@@ -882,10 +884,13 @@ class JunctionDoorwayAuthentication:
             for bid, b in self.branches.items()
         )
 
-    def suspend_for_commit_in_place(self, branch_id, now=0.0):
+    def suspend_for_commit_in_place(self, branch_id, now=0.0, source_place_id=None):
         """Release navigation ownership after committing ``branch_id`` in place."""
         self.active_branch_id = None
         self.signature_since = float(now)
+        self.suspended_source_place_id = (
+            None if source_place_id is None else int(source_place_id)
+        )
         self.phase = "complete" if self.all_finished() else "suspended_for_commit"
         return self.phase
 
@@ -1177,8 +1182,14 @@ class GlobalFrontierPortalAuthenticationMixin:
                                         semantic_score=room.get("semantic_score"),
                                         priority=room.get("priority"),
                                     )
+                        already_entered = bool(
+                            int(portal.get("crossing_count", 0) or 0) > 0
+                            or portal.get("state") == "crossed"
+                            or portal.get("commit_state") == "committed"
+                        )
                         if (
                             not portal["exploration_suppressed"]
+                            and not already_entered
                             and not top_entry_created
                         ):
                             # Only the highest-semantic Portal gets an active
@@ -1246,12 +1257,42 @@ class GlobalFrontierPortalAuthenticationMixin:
                                 tree_room = observation_tree.junctions.get(int(task.node_id), {}).get("rooms", {}).get(int(room["branch_id"]))
                                 if tree_room is not None:
                                     tree_room["work_item_ids"] = [int(entry_id)]
+                                clear_fn = getattr(self, "clear_rejected_frontiers_near", None)
+                                if callable(clear_fn):
+                                    pts = [
+                                        portal.get("map_destination"),
+                                        portal.get("map_gate"),
+                                    ]
+                                    tx = getattr(self, "transform_xy", None)
+                                    if callable(tx):
+                                        for val in (
+                                            portal.get("physical_destination"),
+                                            portal.get("physical_gate"),
+                                            entry_goal,
+                                        ):
+                                            if isinstance(val, (list, tuple)) and len(val) >= 2:
+                                                mxy = tx("map", "odom", float(val[0]), float(val[1]))
+                                                if mxy is not None:
+                                                    pts.append(mxy)
+                                    clear_fn(pts)
                                 self.publish_status(
                                     "portal_entry_work_item_created",
                                     node_id=int(task.node_id), branch_id=int(room["branch_id"]),
                                     portal_id=int(portal_id), work_item_id=int(entry_id),
                                     place_id=int(source_place_id), priority=int(room["priority"]),
                                     semantic_score=float(room["semantic_score"]), goal_xy=list(entry_goal),
+                                )
+                        elif already_entered:
+                            portal["semantic_entry_work_item_id"] = None
+                            room["work_item_ids"] = []
+                            item_ledger = getattr(self, "place_work_items", None)
+                            resolve_entry = (
+                                None if item_ledger is None
+                                else getattr(item_ledger, "resolve_portal_entry", None)
+                            )
+                            if callable(resolve_entry):
+                                resolve_entry(
+                                    portal_id, now, reason="portal_already_entered",
                                 )
                         elif not portal["exploration_suppressed"]:
                             # Lower-scored rooms remain candidates in the
@@ -1260,6 +1301,7 @@ class GlobalFrontierPortalAuthenticationMixin:
                             room["work_item_ids"] = []
                         entry_ready = bool(
                             portal["exploration_suppressed"]
+                            or already_entered
                             or portal.get("semantic_entry_work_item_id") is not None
                         )
                         if entry_ready:
@@ -1268,7 +1310,11 @@ class GlobalFrontierPortalAuthenticationMixin:
                             reason = (
                                 "negative_semantic_room_priority"
                                 if portal["exploration_suppressed"]
-                                else "portal_entry_work_item_created"
+                                else (
+                                    "portal_already_entered"
+                                    if already_entered
+                                    else "portal_entry_work_item_created"
+                                )
                             )
                             retired = resolve_certified_probe_work_items(
                                 probe_ledger, item_ledger, portal_id, now, reason,
@@ -1473,7 +1519,9 @@ class GlobalFrontierPortalAuthenticationMixin:
         invalidate_scope = getattr(self, "_invalidate_place_scope_for_handoff", None)
         if callable(invalidate_scope):
             invalidate_scope(dest_place_id)
-        task.suspend_for_commit_in_place(auth.branch_id, now=now)
+        task.suspend_for_commit_in_place(
+            auth.branch_id, now=now, source_place_id=source_place_id,
+        )
         self.active_portal_authentication_phase = ""
         release = getattr(self, "release_active_frontier", None)
         if callable(release):

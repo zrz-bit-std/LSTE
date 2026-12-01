@@ -172,6 +172,36 @@ class GlobalFrontierObservationCoverageMixin:
             self.rejected_frontiers.popleft()
         return any(math.hypot(x - old_x, y - old_y) < 1.5 for _, old_x, old_y in self.rejected_frontiers)
 
+    def clear_rejected_frontiers_near(self, points, radius=1.55):
+        """Clear pre-certification rejected points near a newly certified portal."""
+        rej = getattr(self, "rejected_frontiers", None)
+        if not rej:
+            return 0
+        valid_pts = []
+        for pt in (points or ()):
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                try:
+                    px, py = float(pt[0]), float(pt[1])
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(px) and math.isfinite(py):
+                    valid_pts.append((px, py))
+        if not valid_pts:
+            return 0
+        r = max(0.0, float(radius))
+        kept = [
+            entry for entry in rej
+            if not any(
+                math.hypot(float(entry[1]) - px, float(entry[2]) - py) < r
+                for px, py in valid_pts
+            )
+        ]
+        removed = len(rej) - len(kept)
+        if removed > 0:
+            rej.clear()
+            rej.extend(kept)
+        return removed
+
     def frontier_is_completed(self, x, y):
         return any(
             math.hypot(x - old_x, y - old_y) < self.completed_radius
