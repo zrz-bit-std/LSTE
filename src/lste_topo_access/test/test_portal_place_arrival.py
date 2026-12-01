@@ -1169,3 +1169,40 @@ class NextSemanticPortalPromotionTest(unittest.TestCase):
         self.assertIsNone(
             host._promote_next_semantic_portal(source["id"], now=5.0)
         )
+
+    def test_roundtrip_covered_destination_without_unresolved_path_is_not_promoted(self):
+        host, source, east, upper, loop, east_edge = self._host()
+        source["state"] = "dormant"
+        east["state"] = "dormant"
+        east_edge["crossing_count"] = 2
+        host.place_dfs.nodes[east["id"]]["state"] = "suspended"
+
+        self.assertIsNone(
+            host._promote_next_semantic_portal(source["id"], now=5.0)
+        )
+
+    def test_roundtrip_covered_destination_with_unresolved_child_is_still_promoted(self):
+        host, source, east, upper, loop, east_edge = self._host()
+        source["state"] = "dormant"
+        east["state"] = "dormant"
+        east_edge["crossing_count"] = 2
+        host.place_dfs.nodes[east["id"]]["state"] = "suspended"
+        child, _tier = host.region_memory.enter(15.0, -0.1, now=1.5)
+        child_edge, _created = host.portal_hypothesis_ledger.certify(
+            east["id"], (12.0, -0.1), (15.0, -0.1), now=2.5,
+        )
+        host.portal_hypothesis_ledger.crossed(child_edge["id"], now=2.6)
+        host.portal_hypothesis_ledger.bind_destination(child_edge["id"], child["id"], now=2.7)
+
+        entry = host._promote_next_semantic_portal(source["id"], now=5.0)
+        self.assertIsNotNone(entry)
+
+    def test_exit_completed_portal_is_not_promoted(self):
+        host, source, east, upper, loop, east_edge = self._host()
+        host.portal_hypothesis_ledger.mark_exit_completed(
+            east_edge["id"], east["id"], now=4.0,
+        )
+
+        self.assertIsNone(
+            host._promote_next_semantic_portal(source["id"], now=5.0)
+        )

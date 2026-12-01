@@ -532,7 +532,27 @@ class GlobalFrontierPortalArrivalCommitMixin:
                 continue
             if portal_id in existing:
                 continue
-            if memory.by_id(destination) is None:
+            dest_region = memory.by_id(destination)
+            if dest_region is None:
+                continue
+            enters_completed = getattr(ledger, "enters_completed_place", None)
+            if callable(enters_completed) and enters_completed(portal_id, destination):
+                continue
+            source_region = memory.by_id(parent_place_id)
+            allows_transit = getattr(ledger, "allows_covered_transit", None)
+            if (
+                int(record.get("crossing_count", 0) or 0) >= 2
+                and source_region is not None
+                and callable(allows_transit)
+                and not allows_transit(
+                    source_region,
+                    dest_region,
+                    place_memory=memory,
+                    work_item_ledger=items,
+                    portal_probe_ledger=getattr(self, "portal_probe_ledger", None),
+                    snapshot_progress=False,
+                )
+            ):
                 continue
             gate = record.get("physical_gate") or record.get("map_gate")
             if not isinstance(gate, (list, tuple)) or len(gate) < 2:
