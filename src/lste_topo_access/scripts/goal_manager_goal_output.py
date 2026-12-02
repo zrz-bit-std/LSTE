@@ -170,6 +170,14 @@ class GoalManagerGoalOutputMixin:
             inherited_route_id = int(
                 getattr(self, "global_frontier_route_id", 0) or 0
             )
+            if (
+                inherited_route_id <= 0
+                and str(source or "").startswith("target_")
+                and ownership == "observation"
+            ):
+                inherited_route_id = int(
+                    getattr(self, "last_canonical_frontier_route_id", 0) or 0
+                )
             inherited_graph_id = int(
                 getattr(self, "global_frontier_graph_transaction_id", 0) or 0
             )
@@ -652,6 +660,10 @@ class GoalManagerGoalOutputMixin:
             target_route_id = int(
                 getattr(self, "global_frontier_route_id", 0) or 0
             )
+            if target_route_id <= 0:
+                target_route_id = int(
+                    getattr(self, "last_canonical_frontier_route_id", 0) or 0
+                )
             if target_route_id <= 0:
                 # A direct-target isolation profile has no Global Frontier
                 # route namespace. Reuse the next semantic command number as

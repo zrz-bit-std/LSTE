@@ -79,6 +79,7 @@ class GoalManagerRuntimeStateMixin:
         # coordinate alone cannot tell the TEB bridge whether a map update is
         # a continuous path extension or an unrelated branch.
         self.global_frontier_route_id = 0
+        self.last_canonical_frontier_route_id = 0
         # Lifecycle identity received with the current Global Frontier route.
         # Keep it explicit so downstream mission publication does not infer a
         # route's identity from an unrelated local callback.

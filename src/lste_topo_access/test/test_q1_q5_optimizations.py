@@ -450,5 +450,55 @@ class SnapshotAndCorridorStandoffTest(unittest.TestCase):
             self.assertEqual(len(reopen_calls), 1, f"Expected reopen for {action}")
 
 
+    def test_target_route_inherits_last_canonical_route_id_after_frontier_release(self):
+        from goal_manager_goal_output import GoalManagerGoalOutputMixin
+        events = []
+        host = types.SimpleNamespace(
+            global_frontier_enabled=True,
+            global_frontier_route_id=0,
+            last_canonical_frontier_route_id=37,
+            global_frontier_graph_transaction_id=0,
+            canonical_route_ownership="observation",
+            _canonical_map_epoch=lambda: 826,
+            _canonical_lifecycle_transaction_id=lambda: 123,
+            publish_goal_arbitration=lambda ev, **kw: events.append((ev, kw)),
+        )
+        self.assertTrue(GoalManagerGoalOutputMixin._canonical_goal_identity_ready(host, "target_follow"))
+        host.canonical_route_ownership = "graph"
+        self.assertFalse(GoalManagerGoalOutputMixin._canonical_goal_identity_ready(host, "target_follow"))
+        self.assertEqual(events[-1][1]["reason"], "missing_inherited_route_identity")
+
+    def test_locked_preemption_syncs_approach_tx_and_observation_gate(self):
+        from goal_manager_target_follow import GoalManagerTargetFollowMixin
+        begins = []
+        confirms = []
+        host = types.SimpleNamespace(
+            target_blocked=False,
+            target_route_blocked=False,
+            latest_state_msg=types.SimpleNamespace(state=2),
+            target_last_seen=99.8,
+            target_follow_confirmed=False,
+            target_parallax_goal=object(),
+            target_reacquire_goal=None,
+            target_track_id="yellow_cup:yellow cup:1",
+            target_track_sequence=3,
+            target_detector_frame_epoch=1434,
+            target_approach_transaction=types.SimpleNamespace(
+                begin=lambda tid, now, target_epoch=0: begins.append((tid, now, target_epoch))
+            ),
+            target_observation_gate=types.SimpleNamespace(
+                confirm=lambda tid, epoch, now: confirms.append((tid, epoch, now))
+            ),
+            publish_goal_arbitration=lambda *a, **kw: None,
+            target_route_continuity_deferred=False,
+        )
+        handled, goal = GoalManagerTargetFollowMixin._resolve_target_follow_preconditions(host, 100.0)
+        self.assertFalse(handled)
+        self.assertIsNone(goal)
+        self.assertTrue(host.target_follow_confirmed)
+        self.assertEqual(begins, [("yellow_cup:yellow cup:1", 100.0, 3)])
+        self.assertEqual(confirms, [("yellow_cup:yellow cup:1", 1434, 100.0)])
+
+
 if __name__ == "__main__":
     unittest.main()

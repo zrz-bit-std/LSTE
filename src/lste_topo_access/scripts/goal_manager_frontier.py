@@ -153,6 +153,8 @@ class GoalManagerFrontierMixin:
             route_id = self.global_frontier_route_ids_by_goal.get(key)
             # Keep the legacy lookup for external or old frontier publishers.
             self.global_frontier_route_id = 0 if route_id is None else int(route_id)
+        if int(self.global_frontier_route_id or 0) > 0:
+            self.last_canonical_frontier_route_id = int(self.global_frontier_route_id)
         self.global_frontier_goal_context = self.normalize_frontier_goal_context(None)
         self.global_frontier_graph_transaction_id = 0
         self.global_frontier_origin_epoch = None
@@ -217,6 +219,8 @@ class GoalManagerFrontierMixin:
         self.latest_global_frontier_goal = goal
         self.last_frontier_goal = goal
         self.global_frontier_route_id = route_id
+        if int(route_id or 0) > 0:
+            self.last_canonical_frontier_route_id = int(route_id)
         self.global_frontier_lifecycle_transaction_id = int(
             identity["lifecycle_transaction_id"]
         )

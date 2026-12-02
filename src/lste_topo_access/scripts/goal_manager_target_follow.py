@@ -314,6 +314,22 @@ class GoalManagerTargetFollowMixin:
             self.target_reacquire_goal = None
             self.target_reacquire_started = None
             self.target_follow_confirmed = True
+            track_id = str(getattr(self, "target_track_id", "") or "")
+            if track_id:
+                approach_tx = getattr(self, "target_approach_transaction", None)
+                if approach_tx is not None and callable(getattr(approach_tx, "begin", None)):
+                    approach_tx.begin(
+                        track_id,
+                        now,
+                        target_epoch=int(getattr(self, "target_track_sequence", 0) or 0),
+                    )
+                obs_gate = getattr(self, "target_observation_gate", None)
+                if obs_gate is not None and callable(getattr(obs_gate, "confirm", None)):
+                    obs_gate.confirm(
+                        track_id,
+                        int(getattr(self, "target_detector_frame_epoch", 0) or 0),
+                        now,
+                    )
             if had_aux:
                 pub = getattr(self, "publish_goal_arbitration", None)
                 if callable(pub):
