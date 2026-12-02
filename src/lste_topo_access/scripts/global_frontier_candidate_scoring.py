@@ -100,6 +100,14 @@ class GlobalFrontierCandidateScoringMixin(GlobalFrontierCandidateLifecycleMixin)
             request.semantic_hint,
         )
         if (
+            getattr(request, "_is_child_room_local_ordering", False)
+            and getattr(candidate, "action_tier", None) == "local"
+        ):
+            score -= float(candidate.score_path_distance) * 0.45
+            pref_wi = getattr(request, "_preferred_local_wi_id", None)
+            if pref_wi is not None and candidate.work_item_id == pref_wi:
+                score += 1.8
+        if (
             context.source_place_id is not None
             and int(context.source_place_id) in getattr(self, "place_sus_locked", ())
         ):

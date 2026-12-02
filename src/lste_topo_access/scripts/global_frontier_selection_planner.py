@@ -324,6 +324,32 @@ class GlobalFrontierSelectionPlannerMixin:
             )
         if getattr(self, "planning_should_preempt", lambda: False)():
             return None
+        _dfs = getattr(self, "place_dfs", None)
+        _dfs_stack = () if _dfs is None else tuple(getattr(_dfs, "stack", ()) or ())
+        if (
+            len(_dfs_stack) > 1
+            and getattr(self, "local_wi_tsp_ordering_enabled", True)
+            and request.robot_map is not None
+        ):
+            from global_frontier_wi_ordering import order_local_work_items_open_tsp
+            tsp_inputs = [
+                (
+                    cand.work_item_id,
+                    cand.x,
+                    cand.y,
+                    0 if getattr(cand, "work_item_match", "") == "semantic_hotspot" else 1,
+                )
+                for _, _, cand in rehydrated_candidates
+                if getattr(cand, "action_tier", None) == "local"
+                and getattr(cand, "work_item_id", None) is not None
+            ]
+            ordered_ids = order_local_work_items_open_tsp(
+                request.robot_map,
+                request.heading_reference,
+                tsp_inputs,
+            )
+            request._is_child_room_local_ordering = True
+            request._preferred_local_wi_id = ordered_ids[0] if ordered_ids else None
         for frontier_row, frontier_col, candidate in rehydrated_candidates:
             scored = self._score_frontier_endpoint(
                 request,

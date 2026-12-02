@@ -370,6 +370,7 @@ class GlobalFrontierEventCallbacksMixin:
         state_name = state_map.get(code, "PASS")
         self.lste_state_code = code
         self.lste_state_name = state_name
+        self.lste_state_subtype = str(getattr(message, "subtype", "") or "")
         stamp = self._semantic_stamp(message)
         self.lste_state_stamp = stamp
         place_id = getattr(self, "current_physical_place_id", None)

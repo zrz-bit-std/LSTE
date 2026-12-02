@@ -565,10 +565,23 @@ class GPBranchFrontierMixin:
         tree_observations = self.tree_observations_for_authentication(
             tree, observations,
         )
+        origin_xy = getattr(self, "_gp_origin_physical_xy", None)
+        if origin_xy is None and getattr(self, "pose_odom", None) is not None:
+            origin_xy = (float(self.pose_odom.x), float(self.pose_odom.y))
+            self._gp_origin_physical_xy = origin_xy
+        if getattr(tree, "start_physical_xy", None) is None and origin_xy is not None:
+            tree.start_physical_xy = origin_xy
+        approach_heading = None
+        if origin_xy is not None and observation_physical is not None:
+            adx = float(observation_physical[0]) - float(origin_xy[0])
+            ady = float(observation_physical[1]) - float(origin_xy[1])
+            if math.hypot(adx, ady) >= float(getattr(tree, "approach_heading_min_distance", 1.5)):
+                approach_heading = math.atan2(ady, adx)
         tree.observe(
             observation_physical,observation_source,tree_observations,
             now,stamp,map_context.components.epoch,line_free,
             same_component=same_structural_component, pinned_node_id=pinned_node_id,
+            approach_heading=approach_heading,
         )
         self._sync_portal_authentication(tree, message, map_context, now)
         self._update_portal_authentication_from_map(
@@ -1615,10 +1628,34 @@ class GPBranchFrontierMixin:
         )
         if not has_stable:
             return False, None, live_eval
-        min_score = float(getattr(self, "portal_auth_early_commit_min_score", 0.45))
-        min_margin = float(getattr(self, "portal_auth_early_commit_min_margin", 0.25))
+        neg_count = int((live_eval or {}).get("negative_instance_count", 0) or 0)
+        if neg_count > 0:
+            return False, None, live_eval
+        min_stable_frames = max(
+            1, int(getattr(self, "portal_auth_early_commit_min_stable_frames", 1))
+        )
+        stable_frames = int((live_eval or {}).get("stable_frame_count", 0) or 0)
+        det_conf = float((live_eval or {}).get("detector_confidence_score") or 0.0)
+        min_det_conf = float(
+            getattr(self, "portal_auth_early_commit_min_detector_conf", 0.60)
+        )
+        min_score = float(getattr(self, "portal_auth_early_commit_min_score", 0.16))
+        min_margin = float(getattr(self, "portal_auth_early_commit_min_margin", 0.15))
         baseline = 0.0 if best_sibling is None else best_sibling
-        if live_score >= min_score and (live_score - baseline) >= min_margin:
+        score_commit = (
+            stable_frames >= min_stable_frames
+            and det_conf >= min_det_conf
+            and live_score >= min_score
+            and (live_score - baseline) >= min_margin
+        )
+        state_name = str(getattr(self, "lste_state_name", "") or "").upper()
+        state_subtype = str(getattr(self, "lste_state_subtype", "") or "")
+        sus_commit = (
+            state_name in ("SUSPICIOUS", "LOCKED")
+            and state_subtype in ("Sus-A", "Sus-B", "")
+            and live_score > 0.0
+        )
+        if score_commit or sus_commit:
             return True, "high_positive_early_commit", live_eval
         return False, None, live_eval
 

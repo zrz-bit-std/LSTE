@@ -22,6 +22,8 @@ class ExplorationTree:
         self.active_branch_id=None
         self.last_stamp=None
         self.spaces={}
+        self.start_physical_xy=None
+        self.approach_heading_min_distance=1.5
 
     def _new_node(self, physical_xy, map_xy, now):
         node_id=len(self.nodes)+1
@@ -124,12 +126,15 @@ class ExplorationTree:
         return min(matches,key=lambda x:x[:2])[2] if matches else None
 
     def observe(self, physical_xy, map_xy, proposals, now, stamp, map_epoch,
-                line_is_free=lambda a,b:False, same_component=None, pinned_node_id=None):
+                line_is_free=lambda a,b:False, same_component=None, pinned_node_id=None,
+                approach_heading=None):
         # A repeated timer execution of the same sensor message is not a new
         # observation and cannot satisfy temporal stability.
         if stamp==self.last_stamp:
             return self.current_node_id
         self.last_stamp=stamp
+        if self.start_physical_xy is None and physical_xy is not None:
+            self.start_physical_xy=(float(physical_xy[0]),float(physical_xy[1]))
         # Sensor/map fusion can provide the same arm more than once. Its
         # duplicate must neither create a fork nor prevent fork confirmation.
         headings=[p['heading'] for p in proposals]
@@ -278,6 +283,32 @@ class ExplorationTree:
                     branch['destination_space_id']=parent_node.get('space_id')
                     branch['connection']='return'
                     branch['state']='return'
+                elif parent is None:
+                    inferred_heading=approach_heading
+                    start_xy=self.start_physical_xy
+                    node_xy=node.get('physical_xy')
+                    origin_dist=0.0
+                    if start_xy is not None and node_xy is not None:
+                        dx=float(node_xy[0])-float(start_xy[0])
+                        dy=float(node_xy[1])-float(start_xy[1])
+                        origin_dist=math.hypot(dx,dy)
+                        if inferred_heading is None and origin_dist>=self.approach_heading_min_distance:
+                            inferred_heading=math.atan2(dy,dx)
+                    behind_ok=(
+                        inferred_heading is not None
+                        and abs(angle_delta(heading,float(inferred_heading)+math.pi))<self.heading_tolerance
+                    )
+                    if behind_ok and start_xy is not None and node_xy is not None:
+                        dot=((float(start_xy[0])-float(node_xy[0]))*math.cos(heading)
+                             +(float(start_xy[1])-float(node_xy[1]))*math.sin(heading))
+                        behind_ok=(
+                            origin_dist>=self.approach_heading_min_distance
+                            and dot>=0.75*origin_dist
+                        )
+                    if behind_ok:
+                        branch['connection']='origin_return'
+                        branch['state']='return'
+                        branch['authentication_state']='deduplicated'
                 self.branches[branch_id]=branch
                 node['branch_ids'].append(branch_id)
                 matched_branch_ids.add(branch_id)

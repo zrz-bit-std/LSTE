@@ -293,6 +293,35 @@ class GoalManagerTargetFollowMixin:
             # under another source would turn a recovery wait into a retry.
             return True, None
 
+        latest_state = getattr(self, "latest_state_msg", None)
+        is_locked = bool(
+            latest_state is not None and int(getattr(latest_state, "state", 0) or 0) == 2
+        )
+        last_seen = getattr(self, "target_last_seen", None)
+        if (
+            is_locked
+            and last_seen is not None
+            and (float(now) - float(last_seen)) <= 1.0
+        ):
+            had_aux = (
+                not self.target_follow_confirmed
+                or getattr(self, "target_parallax_goal", None) is not None
+                or getattr(self, "target_reacquire_goal", None) is not None
+            )
+            self.target_parallax_goal = None
+            self.target_parallax_active_side = ""
+            self.target_parallax_completed = True
+            self.target_reacquire_goal = None
+            self.target_reacquire_started = None
+            self.target_follow_confirmed = True
+            if had_aux:
+                pub = getattr(self, "publish_goal_arbitration", None)
+                if callable(pub):
+                    pub(
+                        "target_locked_preempted_auxiliary_route",
+                        target_track_id=str(getattr(self, "target_track_id", "") or ""),
+                    )
+
         if not self.target_follow_confirmed:
             return self._handle_unconfirmed_target_candidate(now)
 

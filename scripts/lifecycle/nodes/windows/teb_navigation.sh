@@ -66,7 +66,7 @@ start_teb_navigation_windows() {
       _teb_command_contract_topic:=/lste/cmd_vel/teb_contract \\
       _require_teb_command_contract:=true \\
       _governor_decel:=$MUX_GOVERNOR_DECEL _governor_min_gap:=$MUX_GOVERNOR_MIN_GAP \\
-      _governor_max_speed:=$MUX_GOVERNOR_MAX_SPEED"
+      _governor_max_speed:=$MUX_GOVERNOR_MAX_SPEED _odom_topic:=/pro3/wheel_odom"
   tmux_new_window 16 "$WS" "health" \
     "$WAIT_ROSCORE; python3 $WS/scripts/tools/lste_health_audit.py \\
       _controller_mode:=$LSTE_CONTROLLER \\

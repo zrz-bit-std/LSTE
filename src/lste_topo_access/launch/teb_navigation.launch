@@ -334,9 +334,9 @@
          all negative commands, so this does not enable reverse motion. -->
     <param name="TebLocalPlannerROS/max_vel_x_backwards" value="0.01"/>
     <param name="TebLocalPlannerROS/penalty_epsilon" value="0.0005"/>
-    <param name="TebLocalPlannerROS/max_vel_theta" value="0.80"/>
-    <param name="TebLocalPlannerROS/acc_lim_x" value="1.10"/>
-    <param name="TebLocalPlannerROS/acc_lim_theta" value="1.30"/>
+    <param name="TebLocalPlannerROS/max_vel_theta" value="1.05"/>
+    <param name="TebLocalPlannerROS/acc_lim_x" value="1.55"/>
+    <param name="TebLocalPlannerROS/acc_lim_theta" value="1.75"/>
     <param name="TebLocalPlannerROS/max_vel_y" value="0.0"/>
     <param name="TebLocalPlannerROS/min_turning_radius" value="0.0"/>
     <param name="TebLocalPlannerROS/wheelbase" value="0.0"/>
@@ -411,7 +411,7 @@
          robot cruised at full speed until ~1 m from a corner and visually
          "dove" into the wall before the goal switch stopped it.  The 0.40
          floor keeps the final approach a gentle ramp. -->
-    <param name="TebLocalPlannerROS/obstacle_proximity_ratio_max_vel" value="0.40"/>
+    <param name="TebLocalPlannerROS/obstacle_proximity_ratio_max_vel" value="0.52"/>
     <param name="TebLocalPlannerROS/obstacle_proximity_lower_bound" value="0.35"/>
     <param name="TebLocalPlannerROS/obstacle_proximity_upper_bound" value="1.20"/>
     <param name="TebLocalPlannerROS/include_costmap_obstacles" value="$(arg teb_include_costmap_obstacles)"/>
@@ -546,16 +546,16 @@
     <param name="navigation_hold_topic" value="/lste/navigation_hold"/>
     <param name="status_topic" value="/lste/teb_turn_supervisor/status"/>
     <param name="command_frequency" value="20.0"/>
-    <param name="max_vel_theta" value="0.80"/>
-    <param name="acc_lim_theta" value="1.30"/>
+    <param name="max_vel_theta" value="1.05"/>
+    <param name="acc_lim_theta" value="1.75"/>
     <param name="yaw_goal_tolerance" value="0.35"/>
     <!-- Anti-spin protections: wait until the managed action is stable before
          starting a pre-route turn, cap a single turn's swept rotation so it
          can never wind up a full circle, and hold the achieved heading briefly
          after the turn so TEB's band re-anchors instead of reversing. -->
-    <param name="turn_start_confirm_duration" value="0.50"/>
+    <param name="turn_start_confirm_duration" value="0.20"/>
     <param name="turn_rotation_cap_factor" value="1.6"/>
-    <param name="turn_settle_duration" value="0.35"/>
+    <param name="turn_settle_duration" value="0.15"/>
     <param name="endpoint_alignment_enabled" value="$(arg teb_frontier_pre_route_alignment)"/>
     <!-- When TEB has a valid global path but emits a persistent near-zero
          command because its first tangent is behind the base, let the

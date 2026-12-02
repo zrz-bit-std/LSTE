@@ -573,8 +573,8 @@ GLOBAL_FRONTIER_ROOM_SETTLE_MIN_SECONDS: 0.5
 GLOBAL_FRONTIER_ROOM_SETTLE_MAX_SECONDS: 2.5
 GLOBAL_FRONTIER_PORTAL_AUTH_ENTRY_GOAL_MARGIN: 0.40
 GLOBAL_FRONTIER_PORTAL_AUTH_COMMIT_IN_PLACE_ENABLED: true
-GLOBAL_FRONTIER_PORTAL_AUTH_EARLY_COMMIT_MIN_SCORE: 0.45
-GLOBAL_FRONTIER_PORTAL_AUTH_EARLY_COMMIT_MIN_MARGIN: 0.25
+GLOBAL_FRONTIER_PORTAL_AUTH_EARLY_COMMIT_MIN_SCORE: 0.16
+GLOBAL_FRONTIER_PORTAL_AUTH_EARLY_COMMIT_MIN_MARGIN: 0.15
 # Bounded retries: after this many turn-in-place attempts for the same Portal
 # the override is withdrawn for the rest of the run and the doorway keeps its
 # normal deferral. Set 0 to disable the override entirely.
@@ -757,7 +757,7 @@ SAPPO_INTERMEDIATE_GOAL_TOLERANCE: 0.45
 # TEB itself is always started on /lste/cmd_vel/teb, but the mux forwards it
 # only when LSTE_CONTROLLER is teb. Keep this at or below the platform's safe
 # indoor speed; fixed-goal comparisons use their own test_config value.
-TEB_MAX_LINEAR_SPEED: 0.50
+TEB_MAX_LINEAR_SPEED: 0.85
 # Keep Global Frontier's portal endpoint envelope identical to TEB's success
 # circle. Benchmark overlays may widen this only for a measured narrow-portal
 # geometry stall; production retains the conservative 0.50 m default.
@@ -798,9 +798,9 @@ TEB_ANGULAR_DEADBAND: 0.02
 # lidar clearance ahead, v_max = sqrt(2*decel*max(0, clearance - min_gap)).
 # DECEL is the achievable braking deceleration; MIN_GAP the closest distance
 # the robot is allowed to reach; MAX_SPEED the ceiling (normally TEB max).
-MUX_GOVERNOR_DECEL: 0.60
+MUX_GOVERNOR_DECEL: 1.05
 MUX_GOVERNOR_MIN_GAP: 0.45
-MUX_GOVERNOR_MAX_SPEED: 0.50
+MUX_GOVERNOR_MAX_SPEED: 0.85
 # Select exactly one detector profile. This is the only key needed to change
 # detector model:
 #   groundingdino  - original DINO node; two prompt passes; lower FPS.

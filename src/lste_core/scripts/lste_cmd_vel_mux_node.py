@@ -8,8 +8,19 @@ import rospy
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, String
+from nav_msgs.msg import Odometry
 from teb_local_planner.msg import FeedbackMsg
 
+try:
+    from lste_msgs.msg import LsteDetections, LsteState
+except ImportError:
+    LsteDetections = None
+    LsteState = None
+
+from lste_cmd_vel_visual_align import (
+    TargetVisualAlignController,
+    state_speed_ceiling,
+)
 from utils.route_ownership import normalize_ownership
 
 
@@ -91,6 +102,18 @@ class CmdVelMuxNode:
         self.governor_max_speed = max(
             0.0, float(rospy.get_param("~governor_max_speed", 0.50))
         )
+        self.sus_max_speed = max(
+            0.0, float(rospy.get_param("~sus_max_speed", 0.58))
+        )
+        self.locked_max_speed = max(
+            0.0, float(rospy.get_param("~locked_max_speed", 0.40))
+        )
+        self.target_visual_align_enabled = str(
+            rospy.get_param("~target_visual_align_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.lste_state = 0
+        self.odom_yaw = None
+        self.visual_align = TargetVisualAlignController()
         self.scan_forward_min = float("inf")
         self.scan_stamp = None
         self.scan_received_time = None
@@ -98,6 +121,18 @@ class CmdVelMuxNode:
         self.scan_sub = rospy.Subscriber(
             self.scan_topic, LaserScan, self.on_scan, queue_size=1
         )
+        self.odom_topic = rospy.get_param("~odom_topic", "/pro3/wheel_odom")
+        self.odom_sub = rospy.Subscriber(
+            self.odom_topic, Odometry, self.on_odom, queue_size=1
+        )
+        if LsteState is not None:
+            self.lste_state_sub = rospy.Subscriber(
+                "/lste/state", LsteState, self.on_lste_state, queue_size=1
+            )
+        if LsteDetections is not None:
+            self.lste_dets_sub = rospy.Subscriber(
+                "/lste/detections", LsteDetections, self.on_detections, queue_size=1
+            )
         self.sappo_sub = rospy.Subscriber(
             "/lste/cmd_vel/sappo", Twist, self.on_sappo_cmd, queue_size=1
         )
@@ -256,6 +291,37 @@ class CmdVelMuxNode:
             )
             rospy.loginfo("Command velocity source switched to %s", mode)
 
+    def on_odom(self, message):
+        q = message.pose.pose.orientation
+        yaw = math.atan2(
+            2.0 * (q.w * q.z + q.x * q.y),
+            1.0 - 2.0 * (q.y * q.y + q.z * q.z),
+        )
+        with self.lock:
+            self.odom_yaw = yaw
+
+    def on_lste_state(self, message):
+        try:
+            st = int(getattr(message, "state", 0))
+        except (TypeError, ValueError):
+            st = 0
+        with self.lock:
+            self.lste_state = st
+            if st != 2:
+                self.visual_align.clear()
+
+    def on_detections(self, message):
+        dets = getattr(message, "target_dets", None) or ()
+        if not dets:
+            return
+        best = max(dets, key=lambda d: float(getattr(d, "score", 0.0) or 0.0))
+        cx = float(getattr(best, "cx", 0.5) or 0.5)
+        if cx > 1.0:
+            cx = cx / 640.0
+        now_s = rospy.get_time()
+        with self.lock:
+            self.visual_align.record_detection(cx, now_s, self.odom_yaw)
+
     def on_scan(self, message):
         """Track the minimum range in the forward sector for the governor."""
         forward = float("inf")
@@ -282,11 +348,20 @@ class CmdVelMuxNode:
             return linear, None, "not_forward"
         with self.lock:
             clearance = self.scan_forward_min
+            lste_state = getattr(self, "lste_state", 0)
+        effective_max = state_speed_ceiling(
+            lste_state,
+            self.governor_max_speed,
+            getattr(self, "sus_max_speed", 0.58),
+            getattr(self, "locked_max_speed", 0.40),
+        )
         if not math.isfinite(clearance) or clearance <= 0.0:
+            if linear > effective_max:
+                return effective_max, effective_max, "state_speed_limited"
             return linear, None, "forward_scan_unavailable"
         margin = max(0.0, float(clearance) - self.governor_min_gap)
         max_v = min(
-            self.governor_max_speed,
+            effective_max,
             math.sqrt(2.0 * self.governor_decel * margin),
         )
         if linear > max_v:
@@ -392,6 +467,25 @@ class CmdVelMuxNode:
         # SA-PPO, teleop) at the actuator boundary.  ``message`` is copied so
         # the source's own command object is never mutated.
         governed = copy.deepcopy(message)
+        if source == "teb" and getattr(self, "target_visual_align_enabled", False):
+            with self.lock:
+                align_ctrl = getattr(self, "visual_align", None)
+                lste_state = getattr(self, "lste_state", 0)
+                odom_yaw = getattr(self, "odom_yaw", None)
+                if align_ctrl is not None:
+                    override, vx, wz, align_reason = align_ctrl.compute_command(
+                        lste_state,
+                        rospy.get_time(),
+                        odom_yaw,
+                        governed.linear.x,
+                        governed.angular.z,
+                    )
+                else:
+                    override, vx, wz, align_reason = False, governed.linear.x, governed.angular.z, None
+            if override:
+                governed.linear.x = vx
+                governed.angular.z = wz
+                filter_reason = align_reason
         governed.linear.x, governor_limit, governor_reason = self._governed_linear(
             float(governed.linear.x)
         )
