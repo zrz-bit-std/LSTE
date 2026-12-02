@@ -2053,7 +2053,7 @@
     </link>
     <static>1</static>
     <allow_auto_disable>1</allow_auto_disable>
-    <pose>2.75 4.85 0 0 0 1.57</pose>
+    <pose>3.15 5.05 0 0 0 1.57</pose>
   </model>
   <model name="office_chair_sw_2">
     <link name="link_0">
@@ -2405,7 +2405,7 @@
     </link>
     <static>1</static>
     <allow_auto_disable>1</allow_auto_disable>
-    <pose>3.55 4.85 0 0 0 1.2</pose>
+    <pose>3.90 5.05 0 0 0 1.2</pose>
   </model>
   <state world_name="lab_world">
     <sim_time>2096 617000000</sim_time>

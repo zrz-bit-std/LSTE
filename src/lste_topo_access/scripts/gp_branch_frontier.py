@@ -2226,6 +2226,16 @@ class GPBranchFrontierMixin:
                         node_id=int(auth.node_id), branch_id=int(auth.branch_id),
                         minimum_depth=round(minimum_depth, 3),
                     )
+                    task = getattr(self, "junction_portal_authentication", None)
+                    has_other_pending = bool(
+                        task is not None
+                        and callable(getattr(task, "has_pending_other_than", None))
+                        and task.has_pending_other_than(auth.branch_id)
+                    )
+                    if getattr(self, "active_semantic_room", None) is not None and not has_other_pending:
+                        auth.fail("no_reachable_interior_entry_goal")
+                        self.finish_portal_authentication_branch(now=rospy.get_time())
+                        return None
                     pose = getattr(self, "pose_odom", None)
                     pose_xy = None if pose is None else (float(pose.x), float(pose.y))
                     if not auth.request_failure_return(

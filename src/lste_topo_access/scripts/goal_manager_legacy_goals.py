@@ -250,6 +250,16 @@ class GoalManagerLegacyGoalsMixin:
                 )
                 return None
             if state == "observe":
+                if (
+                    bool(getattr(self, "global_frontier_enabled", False))
+                    and not bool(getattr(self, "global_frontier_preempt_context", False))
+                ):
+                    # Online SLAM global frontier owns exploration; a 0-meter
+                    # in-place context goal stalls TEB (controller_stall_no_physical_progress).
+                    self.ctx_observation.reset()
+                    self.ctx_observation_pair_key = None
+                    self.ctx_cooldown_until = now + self.context_follow_cooldown
+                    return None
                 # Keep the context branch eligible for every observe tick so
                 # the bounded window can actually advance and expire.
                 self.ctx_cooldown_until = 0.0
