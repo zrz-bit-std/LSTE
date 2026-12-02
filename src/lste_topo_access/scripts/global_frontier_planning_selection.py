@@ -934,6 +934,18 @@ class GlobalFrontierPlanningSelectionMixin:
                     ), False
         if (
             candidate is None
+            and not self.frontier_validation_budget_exhausted
+            and not self.frontier_validation_pending
+            and self._ready_place_exit_for_current_place()
+        ):
+            durable_egress = getattr(self, "select_durable_portal_egress", None)
+            if callable(durable_egress):
+                eg_cand = durable_egress(snapshot)
+                if eg_cand is not None:
+                    self.graph_route_portal_id = None
+                    return eg_cand, "durable_portal_egress", False
+        if (
+            candidate is None
             and self.target_region_claim_active
             and not self.frontier_validation_budget_exhausted
             and not self.frontier_validation_pending

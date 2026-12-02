@@ -757,7 +757,7 @@ SAPPO_INTERMEDIATE_GOAL_TOLERANCE: 0.45
 # TEB itself is always started on /lste/cmd_vel/teb, but the mux forwards it
 # only when LSTE_CONTROLLER is teb. Keep this at or below the platform's safe
 # indoor speed; fixed-goal comparisons use their own test_config value.
-TEB_MAX_LINEAR_SPEED: 0.85
+TEB_MAX_LINEAR_SPEED: 0.72
 # Keep Global Frontier's portal endpoint envelope identical to TEB's success
 # circle. Benchmark overlays may widen this only for a measured narrow-portal
 # geometry stall; production retains the conservative 0.50 m default.
@@ -800,7 +800,7 @@ TEB_ANGULAR_DEADBAND: 0.02
 # the robot is allowed to reach; MAX_SPEED the ceiling (normally TEB max).
 MUX_GOVERNOR_DECEL: 1.05
 MUX_GOVERNOR_MIN_GAP: 0.45
-MUX_GOVERNOR_MAX_SPEED: 0.85
+MUX_GOVERNOR_MAX_SPEED: 0.72
 # Select exactly one detector profile. This is the only key needed to change
 # detector model:
 #   groundingdino  - original DINO node; two prompt passes; lower FPS.

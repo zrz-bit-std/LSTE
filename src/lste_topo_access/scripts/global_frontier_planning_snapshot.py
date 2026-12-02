@@ -845,7 +845,13 @@ class GlobalFrontierPlanningSnapshotMixin:
                 reopen_helper = getattr(self, "_reopen_pruned_observations_if_exhausted", None)
                 cur_pid = getattr(self, "current_physical_place_id", None)
                 if callable(reopen_helper) and cur_pid is not None:
-                    if reopen_helper(cur_pid, now, reason="graph_exhausted_reopen_pruned"):
+                    now_fn = getattr(self, "_now_sec", None)
+                    now_ts = (
+                        float(now_fn())
+                        if callable(now_fn)
+                        else float(rospy.Time.now().to_sec())
+                    )
+                    if reopen_helper(cur_pid, now_ts, reason="graph_exhausted_reopen_pruned"):
                         return
                 self.last_completion_gate_signature = None
                 if not self.frontier_exhausted:

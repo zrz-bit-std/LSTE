@@ -334,7 +334,7 @@ class GPBranchFrontierMixin:
         if scan is None:
             return
         if not hasattr(self,'gp_exploration_tree'):
-            self.gp_exploration_tree=ExplorationTree()
+            self.gp_exploration_tree=ExplorationTree(stable_seconds=float(getattr(self, "gp_branch_stable_seconds", 0.20)))
             self.gp_observation_tree=JunctionObservationTree(
                 semantic_scorer=self._gp_room_semantic_score,
                 semantic_evidence_scorer=self._gp_room_semantic_evidence,

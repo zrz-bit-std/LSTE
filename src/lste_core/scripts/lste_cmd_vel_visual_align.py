@@ -14,6 +14,8 @@ def state_speed_ceiling(
     base_max_speed,
     sus_max_speed=0.58,
     locked_max_speed=0.40,
+    junction_opening=False,
+    junction_max_speed=0.42,
 ):
     """Return forward speed cap by LSTE state (0=PASS, 1=SUS, 2=LOCKED)."""
     base = max(0.0, float(base_max_speed))
@@ -25,6 +27,8 @@ def state_speed_ceiling(
         return min(base, max(0.0, float(locked_max_speed)))
     if st == 1:
         return min(base, max(0.0, float(sus_max_speed)))
+    if junction_opening:
+        return min(base, max(0.0, float(junction_max_speed)))
     return base
 
 

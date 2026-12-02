@@ -15,6 +15,8 @@ class SpeedCeilingAndVisualAlignTest(unittest.TestCase):
         self.assertAlmostEqual(state_speed_ceiling(0, 0.85), 0.85)
         self.assertAlmostEqual(state_speed_ceiling(1, 0.85), 0.58)
         self.assertAlmostEqual(state_speed_ceiling(2, 0.85), 0.40)
+        self.assertAlmostEqual(state_speed_ceiling(0, 0.72, junction_opening=False), 0.72)
+        self.assertAlmostEqual(state_speed_ceiling(0, 0.72, junction_opening=True, junction_max_speed=0.42), 0.42)
 
     def test_locked_visual_align_rotates_toward_target_and_stops_at_center(self):
         ctrl = TargetVisualAlignController(

@@ -127,8 +127,22 @@ class GlobalFrontierExecutionResolutionMixin:
         distance, route_distance, active_component,
     ):
         """Release an ordinary endpoint once the current lidar view resolved it."""
+        cur_pid = getattr(self, "current_physical_place_id", None)
+        pass_sig = (
+            None
+            if cur_pid is None
+            else (getattr(self, "_pass_policy_last_sig_by_place", None) or {}).get(int(cur_pid))
+        )
+        corridor_extending = bool(
+            isinstance(pass_sig, (tuple, list)) and len(pass_sig) >= 3 and pass_sig[2]
+        )
+        max_standoff = (
+            min(float(self.dead_end_check_distance), 1.10)
+            if corridor_extending
+            else float(self.dead_end_check_distance)
+        )
         if (
-            distance >= self.dead_end_check_distance
+            distance >= max_standoff
             or not self.active_endpoint_observed_from_map(
                 message,
                 known_free,

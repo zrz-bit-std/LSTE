@@ -111,6 +111,16 @@ class CmdVelMuxNode:
         self.target_visual_align_enabled = str(
             rospy.get_param("~target_visual_align_enabled", True)
         ).strip().lower() in ("1", "true", "yes", "on")
+        self.junction_slowdown_enabled = str(
+            rospy.get_param("~junction_slowdown_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.junction_side_opening_range = max(
+            1.0, float(rospy.get_param("~junction_side_opening_range", 2.80))
+        )
+        self.junction_max_speed = max(
+            0.0, float(rospy.get_param("~junction_max_speed", 0.42))
+        )
+        self.scan_side_max = 0.0
         self.lste_state = 0
         self.odom_yaw = None
         self.visual_align = TargetVisualAlignController()
@@ -325,13 +335,18 @@ class CmdVelMuxNode:
     def on_scan(self, message):
         """Track the minimum range in the forward sector for the governor."""
         forward = float("inf")
+        side_max = 0.0
         angle = float(message.angle_min)
         for i, value in enumerate(message.ranges):
-            if math.isfinite(value) and value > 0.01 and abs(angle) <= math.radians(25.0):
-                forward = min(forward, float(value))
+            if math.isfinite(value) and value > 0.01:
+                if abs(angle) <= math.radians(25.0):
+                    forward = min(forward, float(value))
+                elif math.radians(65.0) <= abs(angle) <= math.radians(105.0) and value < 15.0:
+                    side_max = max(side_max, float(value))
             angle += float(message.angle_increment)
         with self.lock:
             self.scan_forward_min = forward
+            self.scan_side_max = side_max
             stamp = message.header.stamp.to_sec()
             self.scan_stamp = stamp if stamp > 0.0 else None
             self.scan_received_time = rospy.get_time()
@@ -349,11 +364,18 @@ class CmdVelMuxNode:
         with self.lock:
             clearance = self.scan_forward_min
             lste_state = getattr(self, "lste_state", 0)
+            side_max = float(getattr(self, "scan_side_max", 0.0) or 0.0)
+        junction_open = (
+            getattr(self, "junction_slowdown_enabled", False)
+            and side_max >= float(getattr(self, "junction_side_opening_range", 2.80))
+        )
         effective_max = state_speed_ceiling(
             lste_state,
             self.governor_max_speed,
             getattr(self, "sus_max_speed", 0.58),
             getattr(self, "locked_max_speed", 0.40),
+            junction_opening=junction_open,
+            junction_max_speed=getattr(self, "junction_max_speed", 0.42),
         )
         if not math.isfinite(clearance) or clearance <= 0.0:
             if linear > effective_max:

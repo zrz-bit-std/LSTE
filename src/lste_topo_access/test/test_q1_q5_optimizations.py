@@ -198,5 +198,58 @@ class Q3FrozenRequestRegressionTest(unittest.TestCase):
         self.assertGreater(s1[0][7], s2[0][7])
 
 
+class SnapshotAndCorridorStandoffTest(unittest.TestCase):
+    def test_report_no_frontier_selection_no_unbound_local_now(self):
+        from global_frontier_planning_snapshot import GlobalFrontierPlanningSnapshotMixin
+        reopen_calls = []
+        host = types.SimpleNamespace()
+        host._now_sec = lambda: 123.45
+        host._reopen_pruned_observations_if_exhausted = lambda pid, now_ts, reason="": (reopen_calls.append((pid, now_ts, reason)) or True)
+        host.current_physical_place_id = 1
+        host.graph_completion_state = types.SimpleNamespace(
+            decide=lambda *a, **kw: types.SimpleNamespace(action="complete_exploration", reason="done")
+        )
+        host.place_memory_enabled = True
+        host.place_progress_snapshot = lambda: {}
+        host.place_dfs = None
+        host.portal_hypothesis_ledger = None
+        host.portal_probe_ledger = None
+        host.place_work_items = None
+        host.graph_route_planner_enabled = False
+        host.graph_route_plan = None
+        host.portal_transaction = None
+        host.frontier_validation_budget_exhausted = False
+        host.frontier_validation_pending = False
+        host.publish_status = lambda *a, **kw: None
+        host.graph_completion_gate_inputs = lambda *a, **kw: (None, False, False, False, None)
+        host._report_no_frontier_selection = GlobalFrontierPlanningSnapshotMixin._report_no_frontier_selection.__get__(host)
+        host._report_no_frontier_selection()
+        self.assertEqual(reopen_calls, [(1, 123.45, "graph_exhausted_reopen_pruned")])
+
+    def test_corridor_extending_blocks_far_standoff_completion(self):
+        from global_frontier_execution_resolution import GlobalFrontierExecutionResolutionMixin
+        host = types.SimpleNamespace()
+        host.dead_end_check_distance = 2.6
+        host.current_physical_place_id = 4
+        host._pass_policy_last_sig_by_place = {4: ("corridor_fast_push", False, True, 0)}
+        host.active_endpoint_observed_from_map = lambda *a, **kw: True
+        host.mark_frontier_observed = lambda *a, **kw: None
+        host.remember_completed_observation_source = lambda *a, **kw: None
+        host.publish_status = lambda *a, **kw: None
+        host.release_active_frontier = lambda *a, **kw: None
+        host.active_route_id = 1
+        host.active_route_kind = "frontier_endpoint"
+        host.active_best_path_distance = None
+        host.active_best_goal_distance = None
+        host.active_last_progress_signal = None
+        host.active_frontier_region_id = 4
+        host.place_departure = types.SimpleNamespace(active=False)
+        fn = GlobalFrontierExecutionResolutionMixin.release_if_active_frontier_observed.__get__(host)
+        # At 2.2m in extending corridor -> must NOT complete at standoff
+        self.assertFalse(fn(None, None, None, 0, 0, 11.7, 0.0, (9.5, 0.3), 2.2, 2.5, None))
+        # At 0.9m in extending corridor -> allowed
+        self.assertTrue(fn(None, None, None, 0, 0, 11.7, 0.0, (10.8, 0.0), 0.9, 1.0, None))
+
+
 if __name__ == "__main__":
     unittest.main()
