@@ -240,5 +240,83 @@ class HotspotWorkItemAndScoringTest(unittest.TestCase):
         self.assertEqual(by_id[hs_wi]["state"], "unresolved")
         self.assertIsNotNone(ledger.place_exit_item(6))
 
+    def test_snapshot_exports_hotspot_cluster_id_and_resolves(self):
+        ledger = PlaceWorkItemLedger(0.5)
+        wid = ledger.ensure_semantic_hotspot(
+            6, 42, (4.0, 2.0), (1.0, 0.0), 2.5, now=10.0,
+        )
+        snap = {w["id"]: w for w in ledger.snapshot()}
+        self.assertEqual(snap[wid]["hotspot_cluster_id"], 42)
+        self.assertAlmostEqual(snap[wid]["hotspot_weight"], 2.5)
+        resolved = ledger.resolve_semantic_hotspot(
+            6, snap[wid]["hotspot_cluster_id"], now=12.0, reason="hotspot_inspected",
+        )
+        self.assertIsNotNone(resolved)
+        snap2 = {w["id"]: w for w in ledger.snapshot()}
+        self.assertEqual(snap2[wid]["state"], "resolved")
+
+    def test_unreachable_semantic_hotspot_resolves_after_threshold_cycles(self):
+        from global_frontier_candidate_work_items import GlobalFrontierCandidateWorkItemMixin
+
+        ledger = PlaceWorkItemLedger(0.5)
+        mem = SemanticHotspotMemory(cluster_radius=0.85)
+        mem._clusters_by_place[6] = [{
+            "id": 7,
+            "x": 20.0,
+            "y": 20.0,
+            "weight": 2.0,
+            "hits": 2,
+            "labels": ["desk"],
+            "last_seen": 10.0,
+            "inspected": False,
+            "exhausted": False,
+            "origin_x": 19.0,
+            "origin_y": 20.0,
+            "attempt_count": 0,
+        }]
+        wid = ledger.ensure_semantic_hotspot(6, 7, (20.0, 20.0), (1.0, 0.0), 2.0, now=10.0)
+
+        host = types.SimpleNamespace()
+        host.place_work_items = ledger
+        host.semantic_hotspots = mem
+        host.semantic_hotspot_unreachable_resolve_cycles = 3
+        host.nearest_reachable_cell = lambda msg, steps, x, y: None
+        host.planning_should_preempt = lambda: False
+        host.frontier_approach_distance = 0.8
+        host.completed_radius = 0.6
+        host._finite_xy = GlobalFrontierCandidateWorkItemMixin._finite_xy
+        host._finite_normal = GlobalFrontierCandidateWorkItemMixin._finite_normal
+        host._work_item_map_anchor = GlobalFrontierCandidateWorkItemMixin._work_item_map_anchor.__get__(host)
+        host._work_item_map_normal = GlobalFrontierCandidateWorkItemMixin._work_item_map_normal.__get__(host)
+        host.pending_local_work_item_candidates = GlobalFrontierCandidateWorkItemMixin.pending_local_work_item_candidates.__get__(host)
+        host._viewpoint_ladder = lambda anchor, normal, depth: [("normal", (19.2, 20.0))]
+
+        msg = types.SimpleNamespace(
+            header=types.SimpleNamespace(stamp=15.0, frame_id="map"),
+            info=types.SimpleNamespace(resolution=0.1),
+        )
+        req = types.SimpleNamespace(
+            message=msg,
+            steps=np.full((10, 10), -1, dtype=np.int32),
+            components=types.SimpleNamespace(epoch=1),
+            map_to_physical_xy=None,
+            physical_to_map_xy=None,
+            validation=None,
+            occupied=None,
+            known_free=None,
+        )
+        ctx = types.SimpleNamespace(source_place_id=6, work_item_filter=None, selected_work_item_id=None)
+
+        for _ in range(2):
+            host.pending_local_work_item_candidates(req, ctx, None, None)
+            wi = next(w for w in ledger.snapshot() if w["id"] == wid)
+            self.assertEqual(wi["state"], "unresolved")
+
+        host.pending_local_work_item_candidates(req, ctx, None, None)
+        wi = next(w for w in ledger.snapshot() if w["id"] == wid)
+        self.assertEqual(wi["state"], "resolved")
+        self.assertTrue(mem.cluster_by_id(6, 7)["exhausted"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1620,6 +1620,8 @@ class PlaceWorkItemLedger:
                     "id": int(item["id"]),
                     "place_id": int(item["place_id"]),
                     "kind": str(item.get("kind", "frontier_observation")),
+                    "hotspot_cluster_id": item.get("hotspot_cluster_id"),
+                    "hotspot_weight": item.get("hotspot_weight"),
                     "portal_id": item.get("portal_id"),
                     "parent_place_id": item.get("parent_place_id"),
                     "exit_state": item.get("exit_state"),

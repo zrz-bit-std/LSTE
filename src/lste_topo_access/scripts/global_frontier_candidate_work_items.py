@@ -667,8 +667,44 @@ class GlobalFrontierCandidateWorkItemMixin:
                     })
                     report["candidate_count"] += 1
                     break
+            hs_unreach = getattr(self, "_semantic_hotspot_unreachable_counts", None)
+            if hs_unreach is None:
+                hs_unreach = self._semantic_hotspot_unreachable_counts = {}
             if selected is None:
+                if item_kind == "semantic_hotspot":
+                    cnt = int(hs_unreach.get(item_id, 0)) + 1
+                    hs_unreach[item_id] = cnt
+                    threshold = max(
+                        1,
+                        int(getattr(self, "semantic_hotspot_unreachable_resolve_cycles", 3)),
+                    )
+                    if cnt >= threshold:
+                        cid = item.get("hotspot_cluster_id")
+                        stamp = getattr(getattr(message, "header", None), "stamp", None)
+                        now_ts = (
+                            float(stamp.to_sec())
+                            if hasattr(stamp, "to_sec")
+                            else float(stamp or 0.0)
+                        )
+                        mark_ex = getattr(
+                            getattr(self, "semantic_hotspots", None),
+                            "mark_cluster_exhausted",
+                            None,
+                        )
+                        if callable(mark_ex) and cid is not None:
+                            mark_ex(int(place_id), cid)
+                        res_hs = getattr(ledger, "resolve_semantic_hotspot", None)
+                        if callable(res_hs) and cid is not None:
+                            res_hs(
+                                int(place_id),
+                                cid,
+                                now_ts,
+                                reason="hotspot_unreachable_in_place",
+                            )
+                        hs_unreach.pop(item_id, None)
                 continue
+            if item_kind == "semantic_hotspot":
+                hs_unreach.pop(item_id, None)
             row, col, x, y, costmap_distance, path_distance, physical, strategy, retry, candidate = selected
             candidates.append((int(row), int(col), candidate))
             report["candidate_count"] += 1

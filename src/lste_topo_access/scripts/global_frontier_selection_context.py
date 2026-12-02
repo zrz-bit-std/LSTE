@@ -850,6 +850,36 @@ class GlobalFrontierSelectionContextMixin:
                 source_place_id is not None
                 and int(source_place_id) in getattr(self, "place_sus_locked", ())
             ):
+                _dfs = getattr(self, "place_dfs", None)
+                _dfs_stack = () if _dfs is None else tuple(getattr(_dfs, "stack", ()) or ())
+                is_child_room = len(_dfs_stack) > 1
+
+                def _hotspot_in_place_scope(physical_xy):
+                    if scope_mask is None:
+                        return True
+                    try:
+                        xy = self.transform_xy(
+                            message.header.frame_id or "map",
+                            "odom",
+                            float(physical_xy[0]),
+                            float(physical_xy[1]),
+                        )
+                    except Exception:
+                        xy = None
+                    if xy is None:
+                        return False
+                    res = max(1e-3, float(message.info.resolution))
+                    col = int(np.floor((xy[0] - message.info.origin.position.x) / res))
+                    row = int(np.floor((xy[1] - message.info.origin.position.y) / res))
+                    r_cells = max(1, int(math.ceil(0.45 / res)))
+                    r0 = max(0, row - r_cells)
+                    r1 = min(scope_mask.shape[0], row + r_cells + 1)
+                    c0 = max(0, col - r_cells)
+                    c1 = min(scope_mask.shape[1], col + r_cells + 1)
+                    if r0 >= r1 or c0 >= c1:
+                        return False
+                    return bool(np.any(scope_mask[r0:r1, c0:c1]))
+
                 hotspots = getattr(self, "semantic_hotspots", None)
                 if hotspots is not None:
                     pose = getattr(self, "pose_odom", None)
@@ -871,6 +901,18 @@ class GlobalFrontierSelectionContextMixin:
                             ):
                                 continue
                             cid = wi.get("hotspot_cluster_id")
+                            if (
+                                not is_child_room
+                                or (
+                                    scope_mask is not None
+                                    and wi.get("anchor_xy") is not None
+                                    and not _hotspot_in_place_scope(wi.get("anchor_xy"))
+                                )
+                            ):
+                                if cid is not None:
+                                    hotspots.mark_cluster_exhausted(int(source_place_id), cid)
+                                resolve_hs(int(source_place_id), cid, now, reason="hotspot_outside_place_scope")
+                                continue
                             cl = hotspots.cluster_by_id(int(source_place_id), cid)
                             if cl is None or cl.get("inspected"):
                                 resolve_hs(int(source_place_id), cid, now, reason="hotspot_inspected")
@@ -879,8 +921,15 @@ class GlobalFrontierSelectionContextMixin:
                                 resolve_hs(int(source_place_id), cid, now, reason="hotspot_attempts_exhausted")
                     ensure_hs = getattr(ledger, "ensure_semantic_hotspot", None)
                     synced_ids = []
-                    synced_clusters = hotspots.uninspected_clusters(
-                        int(source_place_id), min_hits=2, max_clusters=3,
+                    synced_clusters = (
+                        tuple(
+                            cl for cl in hotspots.uninspected_clusters(
+                                int(source_place_id), min_hits=2, max_clusters=3,
+                            )
+                            if _hotspot_in_place_scope((cl["x"], cl["y"]))
+                        )
+                        if is_child_room
+                        else ()
                     )
                     if callable(ensure_hs):
                         for cl in synced_clusters:
