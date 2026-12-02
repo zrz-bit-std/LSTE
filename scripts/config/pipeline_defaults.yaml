@@ -883,6 +883,12 @@ WDETECT_SMALL_OBJECT_TILE_OVERLAP: 0.20
 WDETECT_SMALL_OBJECT_CENTER_BAND_HEIGHT_RATIO: 0.72
 WDETECT_SMALL_OBJECT_CENTER_BAND_CROPS: 4
 WDETECT_SMALL_OBJECT_TILE_INTERVAL: 2.0
+# Three seen -> missing cycles for the same task accelerate real crop inference.
+# Keep the boost while tracking/locked; a task change or 6 s without a target
+# restores normal search. Continuous stable hits also clear a partial count.
+WDETECT_SMALL_OBJECT_FLICKER_THRESHOLD: 3
+WDETECT_SMALL_OBJECT_FLICKER_INTERVAL: 0.10
+WDETECT_SMALL_OBJECT_FLICKER_RESET_SECONDS: 6.0
 
 # Simulator-only detector evaluation. This never publishes a goal, command,
 # parameter update, or perception decision: it is consumed solely by the

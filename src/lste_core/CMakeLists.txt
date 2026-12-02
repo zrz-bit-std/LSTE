@@ -170,6 +170,10 @@ catkin_install_python(PROGRAMS
   scripts/lste_wedetect_det_node.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
+install(DIRECTORY scripts/utils/
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}/utils
+  FILES_MATCHING PATTERN "*.py"
+)
 
 ## Mark executables for installation
 ## See http://docs.ros.org/melodic/api/catkin/html/howto/format1/building_executables.html
