@@ -942,10 +942,18 @@ class GPBranchFrontierMixin:
                     self.publish_status("portal_authentication_waiting_measured_section",
                         node_id=int(node_id), branch_id=int(branch_id))
                 continue
+            base_withdraw_cd = max(
+                5.0, float(getattr(self, "portal_authentication_retry_cooldown", 5.0) or 5.0)
+            )
             if _defer_wide_interior_gp and float(measured_geometry[0]) > 2.8:
                 existing_auth = task.branches.get(int(branch_id))
                 if existing_auth is None or existing_auth.state == "pending":
-                    task.withdraw_pending(branch_id, now=now)
+                    if task.withdraw_pending(branch_id, now=now) or existing_auth is None:
+                        w_cnt = int(branch.get("auth_withdraw_count", 0) or 0) + 1
+                        branch["auth_withdraw_count"] = w_cnt
+                        branch["auth_withdraw_cooldown_until"] = float(now) + (
+                            base_withdraw_cd * 3.0 if w_cnt >= 2 else base_withdraw_cd
+                        )
                     continue
             gate = branch_gate_xy(branch)
             if gate is None or branch.get("authentication_state") in (
@@ -965,7 +973,12 @@ class GPBranchFrontierMixin:
                 # A shifted section behind its own source cannot define an
                 # entering/returning experiment. Keep discovery for remeasurement;
                 # only an unstarted task may be withdrawn, never an active return.
-                task.withdraw_pending(branch_id, now=now)
+                if task.withdraw_pending(branch_id, now=now):
+                    w_cnt = int(branch.get("auth_withdraw_count", 0) or 0) + 1
+                    branch["auth_withdraw_count"] = w_cnt
+                    branch["auth_withdraw_cooldown_until"] = float(now) + (
+                        base_withdraw_cd * 3.0 if w_cnt >= 2 else base_withdraw_cd
+                    )
                 if branch.get("authentication_geometry_wait") != "source_side_section":
                     branch["authentication_geometry_wait"] = "source_side_section"
                     self.publish_status("portal_authentication_waiting_source_side_geometry",
@@ -978,6 +991,8 @@ class GPBranchFrontierMixin:
             if pending is not None and pending.refresh_pending_geometry(
                     auth.gate_xy, auth.destination_xy, *auth.gate_geometry):
                 branch["physical_gate"] = list(pending.gate_xy)
+            if float(now) < float(branch.get("auth_withdraw_cooldown_until", 0.0) or 0.0):
+                continue
             if task.add(auth, now=now):
                 branch["physical_gate"] = list(gate)
                 branch["authentication_state"] = "pending"
@@ -1023,7 +1038,23 @@ class GPBranchFrontierMixin:
         ):
             task.phase = "watching"
             task.signature_since = float(now)
-        if task.branches and task.phase in ("watching", "authenticating"):
+        if (
+            task.branches
+            and task.phase == "watching"
+            and task.active_branch_id is None
+            and task.all_finished()
+        ):
+            task.phase = "complete"
+        if (
+            getattr(self, "target_region_claim_active", False)
+            and task.active_branch_id is None
+        ):
+            return
+        if (
+            task.branches
+            and task.phase in ("watching", "authenticating")
+            and not task.all_finished()
+        ):
             constraints = getattr(self, "place_navigation_constraints", None)
             auth_route_active = str(getattr(
                 self, "active_portal_authentication_phase", "") or ""

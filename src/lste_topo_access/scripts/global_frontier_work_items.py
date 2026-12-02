@@ -460,6 +460,17 @@ class PlaceWorkItemLedger:
         item.setdefault("route_rejections", []).append(rejection)
         item["last_reason"] = str(reason)
         item["updated_at"] = float(now)
+        if str(reason) == "navfn_place_scope_path_leak" and item.get("kind") == "frontier_observation":
+            norm_epoch = self._normalise_epoch(map_epoch)
+            leak_count = sum(
+                1 for r in item.get("route_rejections", ())
+                if str(r.get("reason", "")) == "navfn_place_scope_path_leak"
+                and (norm_epoch is None or r.get("map_epoch") == norm_epoch)
+            )
+            if leak_count >= 4:
+                self.abandon_unreachable(
+                    item_id, now, "navfn_place_scope_path_leak",
+                )
         return item, rejection
 
     def active_attempt_id(self, item_id):
@@ -1065,6 +1076,31 @@ class PlaceWorkItemLedger:
             item["updated_at"] = float(now)
             pruned.append(int(item["id"]))
         return pruned
+
+    def reopen_pruned_frontier_observations(
+        self, place_id, now, reason="no_remaining_portal_entry",
+    ):
+        """Reopen only observation WIs superseded by portal entry, never completed ones."""
+        try:
+            place_id = int(place_id)
+        except (TypeError, ValueError):
+            return []
+        reopened = []
+        for item in self._items.values():
+            if (
+                int(item.get("place_id", -1)) != place_id
+                or item.get("kind") != "frontier_observation"
+                or item.get("state") != WORK_RESOLVED
+                or item.get("resolution") != "superseded_by_semantic_portal_entry"
+            ):
+                continue
+            item["state"] = WORK_UNRESOLVED
+            item["dismissed"] = False
+            item["resolution"] = None
+            item["last_reason"] = str(reason)
+            item["updated_at"] = float(now)
+            reopened.append(int(item["id"]))
+        return reopened
 
     def defer_portal_entries(self, place_id, keep_portal_id, now,
                              reason="lower_semantic_priority_deferred"):

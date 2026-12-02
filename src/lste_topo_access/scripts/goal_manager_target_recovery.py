@@ -156,6 +156,8 @@ class GoalManagerTargetRecoveryMixin:
         self.target_last_goal = None
         self.target_segment_terminal_ready = False
         self.target_reinspection_pending = False
+        self.target_reinspection_attempts = 0
+        self.target_reinspection_since = None
         self.target_terminal_reobserve_pending = False
         self.target_candidate_room_claim_requested = False
         self.target_viewpoint_candidate_id = ""
@@ -248,16 +250,27 @@ class GoalManagerTargetRecoveryMixin:
             else self.fresh_global_frontier_goal(now)
         )
         if preserve_obligation:
-            # A cached frontier may belong to another Place. Replan under a
-            # target-room claim before releasing visual ownership.
-            frontier = None
+            # A cached frontier may belong to another Place. Allow adopting a
+            # frontier only when it explicitly satisfied the in-flight
+            # reinspection replan.
+            pending_id = int(getattr(self, "frontier_replan_pending_id", 0) or 0)
+            ready_id = int(getattr(self, "frontier_replan_ready_id", 0) or 0)
+            if not (
+                getattr(self, "target_reinspection_pending", False)
+                and pending_id > 0
+                and ready_id == pending_id
+            ):
+                frontier = None
         previous_target = self.target_last_goal
         self.clear_target_memory(
             target_release_reason,
             preserve_obligation=preserve_obligation,
         )
         if frontier is None:
+            self.frontier_replan_requested_at = float(now)
             if not preserve_obligation:
+                self.target_reinspection_attempts = 0
+                self.target_reinspection_since = None
                 self.request_global_frontier_replan(
                     replan_reason,
                     previous_target=(

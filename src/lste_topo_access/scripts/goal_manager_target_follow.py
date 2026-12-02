@@ -62,6 +62,69 @@ class GoalManagerTargetFollowMixin:
         gate = getattr(self, "target_observation_gate", None)
         if gate is None or gate.loss_certified(getattr(self, "target_track_id", "")):
             return None
+        pending_id = int(getattr(self, "frontier_replan_pending_id", 0) or 0)
+        ready_id = int(getattr(self, "frontier_replan_ready_id", 0) or 0)
+        if (
+            getattr(self, "target_reinspection_pending", False)
+            and pending_id > 0
+            and ready_id == pending_id
+        ):
+            fresh_fn = getattr(self, "fresh_global_frontier_goal", None)
+            fresh = None if not callable(fresh_fn) else fresh_fn(now)
+            if fresh is not None:
+                self.target_reinspection_pending = False
+                self.target_reinspection_attempts = 0
+                self.target_reinspection_since = None
+                self.target_last_goal = None
+                self.target_terminal_reobserve_pending = False
+                self.target_execution_state = "TARGET_REINSPECTION_DISPATCHED"
+                self.goal_source = "target_candidate_room_search"
+                if hasattr(gate, "needs_viewpoint_reinspection"):
+                    try:
+                        gate.needs_viewpoint_reinspection = False
+                    except AttributeError:
+                        pass
+                pub = getattr(self, "publish_goal_arbitration", None)
+                if callable(pub):
+                    pub(
+                        "target_reinspection_frontier_adopted",
+                        replan_request_id=pending_id,
+                        route_id=int(getattr(self, "global_frontier_route_id", 0) or 0),
+                        goal=[
+                            round(float(fresh.pose.position.x), 3),
+                            round(float(fresh.pose.position.y), 3),
+                        ],
+                    )
+                return fresh
+        if (
+            getattr(self, "target_reinspection_pending", False)
+            and pending_id > 0
+            and ready_id != pending_id
+        ):
+            requested_at = float(getattr(self, "frontier_replan_requested_at", 0.0) or 0.0)
+            dedup_sec = float(getattr(self, "target_reinspection_replan_dedup_seconds", 8.0) or 8.0)
+            if requested_at > 0.0 and float(now) - requested_at < dedup_sec:
+                return None
+
+        attempts = int(getattr(self, "target_reinspection_attempts", 0) or 0)
+        since = getattr(self, "target_reinspection_since", None)
+        if since is None:
+            since = float(now)
+            self.target_reinspection_since = since
+        max_attempts = int(getattr(self, "target_reinspection_max_attempts", 3) or 3)
+        max_sec = float(getattr(self, "target_reinspection_timeout_seconds", 25.0) or 25.0)
+        if attempts >= max_attempts or (float(now) - float(since)) >= max_sec:
+            self.target_reinspection_pending = False
+            self.target_reinspection_attempts = 0
+            self.target_reinspection_since = None
+            return self.release_target_follow_to_frontier(
+                now,
+                replan_reason="target_reinspection_exhausted",
+                target_release_reason="target_reinspection_exhausted",
+                preserve_obligation=False,
+            )
+
+        self.target_reinspection_attempts = attempts + 1
         self.target_reinspection_pending = True
         self.target_execution_state = "TARGET_REINSPECTION"
         self.set_navigation_hold(False, "target_viewpoint_insufficient")

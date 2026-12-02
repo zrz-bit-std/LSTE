@@ -815,7 +815,7 @@ class JunctionDoorwayAuthentication:
         # remain attempts=0 and be pruned as place_id=None when the junction
         # completed (run 20261106_011314, node 2 branch 5).
         if self.active_branch_id is None:
-            self.phase = "watching"
+            self.phase = "complete" if self.all_finished() else "watching"
         return True
 
     def withdraw_pending(self, branch_id, now=0.0):
@@ -1349,12 +1349,72 @@ class GlobalFrontierPortalAuthenticationMixin:
                                     reason="negative_semantic_room_priority",
                                 )
                                 item["room_work_item_ids_dismissed"] = dismissed
+        if not top_entry_created:
+            reopen_helper = getattr(self, "_reopen_pruned_observations_if_exhausted", None)
+            if callable(reopen_helper):
+                src_pid = None
+                for room in ranked:
+                    it = tree.branches.get(int(room["branch_id"]))
+                    pid = None if it is None else it.get("canonical_portal_id")
+                    led = getattr(self, "portal_hypothesis_ledger", None)
+                    prec = None if led is None or pid is None else led.get(pid)
+                    if isinstance(prec, dict) and prec.get("source_place_id") is not None:
+                        src_pid = prec.get("source_place_id")
+                        break
+                if src_pid is not None:
+                    reopen_helper(src_pid, now, reason="junction_finalized_without_entry")
         self.publish_status(
             "portal_rooms_prioritized", node_id=int(task.node_id),
             rooms=[{key: value for key, value in room.items() if key != "frames"} for room in ranked],
             observation_tree=observation_tree.snapshot(),
         )
         return ranked
+
+    def _reopen_pruned_observations_if_exhausted(
+        self, place_id, now, reason="no_remaining_portal_entry",
+    ):
+        """Boundedly reopen superseded local observations when no portal entry remains."""
+        try:
+            pid = int(place_id)
+        except (TypeError, ValueError):
+            return []
+        if pid <= 0:
+            return []
+        items = getattr(self, "place_work_items", None)
+        reopen_fn = None if items is None else getattr(items, "reopen_pruned_frontier_observations", None)
+        if not callable(reopen_fn):
+            return []
+        unres = getattr(items, "unresolved_count", None)
+        if callable(unres) and int(unres(pid) or 0) > 0:
+            return []
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        if ledger is not None and callable(getattr(ledger, "snapshot", None)):
+            for rec in ledger.snapshot() or ():
+                if (
+                    isinstance(rec, dict)
+                    and rec.get("source_place_id") == pid
+                    and not rec.get("exploration_suppressed", False)
+                    and int(rec.get("crossing_count", 0) or 0) == 0
+                ):
+                    return []
+        counts = getattr(self, "_pruned_obs_reopen_counts", None)
+        if counts is None:
+            counts = self._pruned_obs_reopen_counts = {}
+        if int(counts.get(pid, 0) or 0) >= 2:
+            return []
+        reopened = reopen_fn(pid, now, reason=reason)
+        if reopened:
+            counts[pid] = int(counts.get(pid, 0) or 0) + 1
+            pub = getattr(self, "publish_status", None)
+            if callable(pub):
+                pub(
+                    "pruned_frontier_observations_reopened",
+                    place_id=pid,
+                    work_item_ids=reopened,
+                    reason=str(reason),
+                    reopen_count=counts[pid],
+                )
+        return reopened
 
     def _commit_portal_in_place_entry(self, task, auth, portal, reason, now=0.0):
         """Enter ``portal``'s destination Place directly from ``inside``."""

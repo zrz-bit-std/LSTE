@@ -286,7 +286,7 @@ class GlobalFrontierPlanningNavfnMixin:
             radius = int(math.ceil(
                 max(0.0, float(getattr(self, "region_topology_clearance", 0.0)))
                 / resolution
-            ))
+            )) + 1
         allow = mask
         if radius > 0:
             # Separable box dilation: horizontal pass, then vertical pass.

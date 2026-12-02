@@ -842,6 +842,11 @@ class GlobalFrontierPlanningSnapshotMixin:
 
         if completion_decision is not None:
             if completion_decision.action == "complete_exploration":
+                reopen_helper = getattr(self, "_reopen_pruned_observations_if_exhausted", None)
+                cur_pid = getattr(self, "current_physical_place_id", None)
+                if callable(reopen_helper) and cur_pid is not None:
+                    if reopen_helper(cur_pid, now, reason="graph_exhausted_reopen_pruned"):
+                        return
                 self.last_completion_gate_signature = None
                 if not self.frontier_exhausted:
                     self.frontier_exhausted = True

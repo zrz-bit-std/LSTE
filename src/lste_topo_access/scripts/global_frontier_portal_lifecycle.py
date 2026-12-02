@@ -43,7 +43,13 @@ class GlobalFrontierPortalLifecycleMixin(
         crossing = self.confirm_active_portal_crossing()
         if not crossing.verified:
             if retry_on_unconfirmed:
-                retry = self.prepare_portal_transition_retry(crossing.reason)
+                retry = self.prepare_portal_transition_retry(
+                    crossing.reason, crossing=crossing,
+                )
+                if retry is None and getattr(self, "active_portal_retry", False):
+                    settle_wi = getattr(self, "_settle_exhausted_portal_entry_wi", None)
+                    if callable(settle_wi):
+                        settle_wi("portal_crossing_retry_exhausted")
                 self.publish_status(
                     "portal_crossing_unconfirmed",
                     route_id=int(self.active_route_id),
