@@ -139,7 +139,23 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                         )
                     except (TypeError, ValueError, AttributeError):
                         preferred_matches = False
-                    if not preferred_matches:
+                    own_certified_hypothesis = False
+                    raw_source_hyp_id = getattr(source, "hypothesis_id", None)
+                    if raw_source_hyp_id is not None:
+                        try:
+                            source_hyp_int = int(raw_source_hyp_id)
+                            if source_hyp_int != int(crossed_gate.get("id", -1)):
+                                source_rec = ledger.get(source_hyp_int)
+                                if (
+                                    isinstance(source_rec, dict)
+                                    and source_rec.get("state") == "certified"
+                                    and source_rec.get("destination_place_id") is None
+                                    and int(source_rec.get("source_place_id") or -1) == int(source_place_id)
+                                ):
+                                    own_certified_hypothesis = True
+                        except (TypeError, ValueError, AttributeError):
+                            own_certified_hypothesis = False
+                    if not preferred_matches and not own_certified_hypothesis:
                         reports = getattr(
                             self, "_portal_hypothesis_suppression_reports", None,
                         )

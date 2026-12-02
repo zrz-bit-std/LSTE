@@ -1497,7 +1497,7 @@
     </model>
     <static>1</static>
     <allow_auto_disable>1</allow_auto_disable>
-    <pose>5.65 5.80 0 0 0 0</pose>
+    <pose>2.75 5.80 0 0 0 0</pose>
   </model>
   <model name="monitor_sw_1">
     <link name="link_6">
@@ -1599,7 +1599,7 @@
     </link>
     <static>1</static>
     <allow_auto_disable>1</allow_auto_disable>
-    <pose>5.30 5.75 0.72 0 0 0</pose>
+    <pose>2.40 5.75 0.72 0 0 0</pose>
   </model>
 <model name="monitor_sw_2">
     <link name="link_6">
@@ -1701,7 +1701,7 @@
     </link>
     <static>1</static>
     <allow_auto_disable>1</allow_auto_disable>
-    <pose>6.00 5.75 0.72 0 0 0</pose>
+    <pose>3.10 5.75 0.72 0 0 0</pose>
   </model>
 <model name="office_chair_sw_1">
     <link name="link_0">
@@ -2053,7 +2053,7 @@
     </link>
     <static>1</static>
     <allow_auto_disable>1</allow_auto_disable>
-    <pose>5.65 4.85 0 0 0 1.57</pose>
+    <pose>2.75 4.85 0 0 0 1.57</pose>
   </model>
   <model name="office_chair_sw_2">
     <link name="link_0">
@@ -2405,7 +2405,7 @@
     </link>
     <static>1</static>
     <allow_auto_disable>1</allow_auto_disable>
-    <pose>4.60 5.20 0 0 0 0.9</pose>
+    <pose>3.55 4.85 0 0 0 1.2</pose>
   </model>
   <state world_name="lab_world">
     <sim_time>2096 617000000</sim_time>

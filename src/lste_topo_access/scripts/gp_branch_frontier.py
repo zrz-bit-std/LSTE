@@ -293,6 +293,31 @@ def withdrawal_is_terminal(count, limit=3):
 
 
 class GPBranchFrontierMixin:
+    def _resumable_suspended_auth_node_id(self, tree=None):
+        """Return a suspended junction node owned by the current Place with pending branches."""
+        transaction = getattr(self, "portal_transaction", None)
+        if transaction is not None and transaction.active:
+            return None
+        current_place_id = getattr(self, "current_physical_place_id", None)
+        if current_place_id is None:
+            current_place_id = getattr(self, "active_frontier_region_id", None)
+        if current_place_id is None:
+            return None
+        tasks_by_node = getattr(self, "portal_authentication_by_node", None) or {}
+        candidates = []
+        for nid, t in tasks_by_node.items():
+            if (
+                getattr(t, "phase", None) == "suspended_for_commit"
+                and getattr(t, "active_branch_id", None) is None
+                and getattr(t, "branches", None)
+                and not t.all_finished()
+                and getattr(t, "suspended_source_place_id", None) is not None
+                and int(t.suspended_source_place_id) == int(current_place_id)
+                and (tree is None or int(nid) in getattr(tree, "nodes", {}))
+            ):
+                candidates.append(int(nid))
+        return max(candidates) if candidates else None
+
     def portal_authentication_node_to_pin(self):
         active_auth = getattr(self, 'active_portal_authentication', lambda: None)()
         if active_auth is not None:
@@ -302,7 +327,7 @@ class GPBranchFrontierMixin:
                 and task.phase in ("watching", "authenticating")
                 and not task.all_finished()):
             return int(task.node_id)
-        return None
+        return self._resumable_suspended_auth_node_id(getattr(self, 'gp_exploration_tree', None))
 
     def _gp_room_semantic_score(self, labels):
         """Score one observed room with the current task's S_env vocabulary."""
@@ -700,7 +725,13 @@ class GPBranchFrontierMixin:
             # Discovery may continue, but never restart observation in this
             # completed space while its exit route is being materialized.
             return
-        node_id = tree.current_node_id
+        resumable_node_id = self._resumable_suspended_auth_node_id(tree)
+        is_resuming_suspended = resumable_node_id is not None
+        if is_resuming_suspended:
+            tree.current_node_id = int(resumable_node_id)
+            node_id = int(resumable_node_id)
+        else:
+            node_id = tree.current_node_id
         node = tree.nodes.get(node_id) if node_id is not None else None
         active_room = getattr(self, "active_semantic_room", None)
         current_place_id = getattr(self, "current_physical_place_id", None)
@@ -708,8 +739,12 @@ class GPBranchFrontierMixin:
             current_place_id = getattr(self, "active_frontier_region_id", None)
         # A nested junction is eligible inside the active Place. The parent
         # junction remains outside this Place's certified SLAM gate cuts.
-        if active_room is not None:
-            if node_id == active_room.get("node_id"):
+        # Likewise, when Place 1 has certified cut portals, a child-room GP
+        # node outside Place 1's scope mask must not hijack authentication
+        # unless we are explicitly resuming a suspended task owned by Place 1.
+        has_scope_cuts = bool(getattr(self, "current_place_scope_projected_portals", ()))
+        if (active_room is not None or has_scope_cuts) and not is_resuming_suspended:
+            if active_room is not None and node_id == active_room.get("node_id"):
                 return
             xy = None if node is None else node.get("physical_xy")
             if message is None or xy is None:

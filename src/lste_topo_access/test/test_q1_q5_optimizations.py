@@ -251,5 +251,110 @@ class SnapshotAndCorridorStandoffTest(unittest.TestCase):
         self.assertTrue(fn(None, None, None, 0, 0, 11.7, 0.0, (10.8, 0.0), 0.9, 1.0, None))
 
 
+    def test_resumable_suspended_auth_node_overrides_child_cursor(self):
+        from gp_branch_frontier import GPBranchFrontierMixin
+        task2 = types.SimpleNamespace(
+            node_id=2,
+            phase="suspended_for_commit",
+            active_branch_id=None,
+            branches={4: object()},
+            suspended_source_place_id=1,
+            all_finished=lambda: False,
+        )
+        task3 = types.SimpleNamespace(
+            node_id=3,
+            phase="complete",
+            active_branch_id=None,
+            branches={8: object()},
+            suspended_source_place_id=1,
+            all_finished=lambda: True,
+        )
+        host = types.SimpleNamespace(
+            portal_transaction=types.SimpleNamespace(active=False),
+            current_physical_place_id=1,
+            active_frontier_region_id=1,
+            portal_authentication_by_node={2: task2, 3: task3},
+            junction_portal_authentication=task3,
+            gp_exploration_tree=types.SimpleNamespace(nodes={1: {}, 2: {}, 3: {}}, current_node_id=3),
+            active_portal_authentication=lambda: None,
+        )
+        host._resumable_suspended_auth_node_id = GPBranchFrontierMixin._resumable_suspended_auth_node_id.__get__(host)
+        host.portal_authentication_node_to_pin = GPBranchFrontierMixin.portal_authentication_node_to_pin.__get__(host)
+        self.assertEqual(host._resumable_suspended_auth_node_id(host.gp_exploration_tree), 2)
+        self.assertEqual(host.portal_authentication_node_to_pin(), 2)
+
+    def test_sync_portal_auth_rejects_out_of_scope_node_when_cuts_exist(self):
+        import numpy as np
+        from gp_branch_frontier import GPBranchFrontierMixin
+        import global_frontier_place_portal_validation as pv
+
+        orig_proj = pv._validation_snapshot_projector
+        try:
+            pv._validation_snapshot_projector = lambda *a, **kw: (lambda x, y: (x, y))
+            mask = np.zeros((10, 10), dtype=bool)
+            mask[1:4, 1:4] = True  # only [1..3, 1..3] is inside Place 1
+            msg = types.SimpleNamespace(
+                info=types.SimpleNamespace(
+                    origin=types.SimpleNamespace(position=types.SimpleNamespace(x=0.0, y=0.0)),
+                    resolution=1.0,
+                )
+            )
+            tree = types.SimpleNamespace(
+                current_node_id=3,
+                nodes={3: {"physical_xy": (7.0, 7.0), "junction_confirmed": True, "branch_ids": ()}},
+                branches={},
+            )
+            host = types.SimpleNamespace(
+                portal_transaction=types.SimpleNamespace(active=False),
+                place_work_items=types.SimpleNamespace(place_is_closed=lambda pid: False),
+                current_physical_place_id=1,
+                active_frontier_region_id=1,
+                active_semantic_room=None,
+                current_place_scope_projected_portals=[{"id": 1}],
+                current_place_scope_mask=mask,
+                current_place_scope_id=1,
+                portal_authentication_by_node={},
+                junction_portal_authentication=None,
+            )
+            host._expire_stranded_portal_authentication = lambda *a, **kw: []
+            host._resumable_suspended_auth_node_id = GPBranchFrontierMixin._resumable_suspended_auth_node_id.__get__(host)
+            GPBranchFrontierMixin._sync_portal_authentication(host, tree, msg, types.SimpleNamespace(), 100.0)
+            # Must return early before creating JunctionDoorwayAuthentication for node 3
+            self.assertNotIn(3, host.portal_authentication_by_node)
+        finally:
+            pv._validation_snapshot_projector = orig_proj
+
+    def test_own_certified_hypothesis_not_suppressed_by_shared_gate(self):
+        from global_frontier_portal_selection import GlobalFrontierPortalSelectionMixin
+        crossed_rec = {"id": 1, "source_place_id": 1, "destination_place_id": 2, "state": "crossed"}
+        own_rec = {"id": 2, "source_place_id": 1, "destination_place_id": None, "state": "certified"}
+
+        class _Ledger:
+            def crossed_gate_for_destination(self, *a, **kw):
+                return None
+            def crossed_gate_at_physical_gate(self, gate_xy):
+                return crossed_rec
+            def get(self, hid):
+                return {1: crossed_rec, 2: own_rec}.get(int(hid))
+            def match_or_create(self, *a, **kw):
+                return own_rec
+
+        host = types.SimpleNamespace(
+            portal_hypothesis_ledger=_Ledger(),
+            current_physical_place_id=1,
+            graph_route_portal_id=None,
+            region_memory=None,
+            publish_status=lambda *a, **kw: None,
+            _ensure_portal_hypothesis_probe=lambda *a, **kw: None,
+        )
+        req = types.SimpleNamespace(map_to_physical_xy=None)
+        src = types.SimpleNamespace(hypothesis_id=2)
+        res = GlobalFrontierPortalSelectionMixin._refresh_or_certify_portal_hypothesis(
+            host, req, src, (6.71, 2.16), (6.77, 0.78), create=False
+        )
+        self.assertIsNotNone(res)
+        self.assertEqual(res["id"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
