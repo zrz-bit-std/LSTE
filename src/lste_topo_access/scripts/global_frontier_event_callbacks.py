@@ -842,8 +842,14 @@ class GlobalFrontierEventCallbacksMixin:
         transaction_id = int(contract.get("transaction_id", 0) or 0)
         if transaction_id <= 0:
             return
-        for name in ("active_route_dispatch_contract", "pending_controller_lease_release"):
-            record = getattr(self, name, None)
+        release_table = getattr(self, "pending_controller_lease_releases", None) or {}
+        # ACK validation reads the route-keyed table, not the diagnostic copy.
+        records = (
+            (False, getattr(self, "active_route_dispatch_contract", None)),
+            (True, getattr(self, "pending_controller_lease_release", None)),
+            (True, release_table.get(contract.get("route_id"))),
+        )
+        for is_release, record in records:
             if not isinstance(record, dict):
                 continue
             if any(record.get(field) != contract.get(field) for field in (
@@ -856,7 +862,7 @@ class GlobalFrontierEventCallbacksMixin:
             if transaction_id <= int(record.get("transaction_id", 0) or 0):
                 continue
             record["transaction_id"] = transaction_id
-            if (name == "pending_controller_lease_release"
+            if (is_release
                     and int(getattr(self, "last_released_route_id", 0) or 0) == contract["route_id"]):
                 self.last_released_route_transaction_id = transaction_id
 

@@ -2,6 +2,7 @@
 """Regression tests for the controller-lease release ACK handshake."""
 
 from pathlib import Path
+import json
 import sys
 import unittest
 from types import SimpleNamespace
@@ -35,6 +36,9 @@ from global_frontier_terminal_replan import (  # noqa: E402
 )
 from global_frontier_planning_runtime import (  # noqa: E402
     GlobalFrontierPlanningRuntimeMixin,
+)
+from global_frontier_event_callbacks import (  # noqa: E402
+    GlobalFrontierEventCallbacksMixin,
 )
 
 # Import-time only. Leaving a stub ``rospy`` behind would break every later
@@ -252,6 +256,109 @@ class ControllerLeaseReleaseAckTest(unittest.TestCase):
         self.assertFalse(skip)
         self.assertFalse(owner.awaiting_controller_lease_release_ack)
         self.assertEqual(owner.pending_controller_lease_releases, {})
+
+
+class _BridgeCycleOwner(GlobalFrontierEventCallbacksMixin, _CycleOwner):
+    pass
+
+
+class BridgeReleaseTransactionSyncTest(unittest.TestCase):
+    def _released_owner(self):
+        owner = _BridgeCycleOwner()
+        pending = _contract(route_id=17, transaction_id=17,
+                            action_generation=33, terminal_received=True)
+        owner.active_route_id = 17
+        dispatch = dict(pending, event="dispatch", source="global_slam_frontier",
+                        priority=0, mission_route_kind="frontier_endpoint")
+        owner._remember_bridge_dispatch_contract(dispatch)
+        owner._remember_controller_release_contract(pending)
+        owner.last_released_route_id = 17
+        owner.last_released_route_controller_pending = True
+        owner.last_released_route_transaction_id = 17
+        return owner, dispatch
+
+    def _adopt(self, owner, dispatch, **changes):
+        payload = dict(dispatch, event="persistent_mission_path_adopted",
+                       transaction_id=19)
+        payload.update(changes)
+        owner.on_bridge_status(SimpleNamespace(data=json.dumps(payload)))
+
+    def test_terminal_backed_readoption_updates_table_and_exact_ack_unblocks(self):
+        owner, dispatch = self._released_owner()
+        self.assertTrue(owner._prepare_planning_cycle()[1])
+
+        # env06 B2: the same route/action remains admitted while GoalManager
+        # advances transaction 17 -> 19 after its endpoint terminal.
+        self._adopt(owner, dispatch)
+        self.assertEqual(owner.pending_controller_lease_releases[17]["transaction_id"], 19)
+        self.assertEqual(owner.pending_controller_lease_release["transaction_id"], 19)
+        self.assertEqual(owner.last_released_route_transaction_id, 19)
+        self.assertTrue(owner._prepare_planning_cycle()[1])
+
+        owner.on_bridge_status(SimpleNamespace(data=json.dumps(dict(
+            _ack(route_id=17, transaction_id=19, action_generation=33),
+            event="lease_release_ack",
+        ))))
+        self.assertFalse(owner.awaiting_controller_lease_release_ack)
+        self.assertEqual(owner.pending_controller_lease_releases, {})
+        self.assertFalse(owner._prepare_planning_cycle()[1])
+        self.assertNotIn("stale_lease_release_ack", owner.events())
+
+    def test_refresh_with_different_ownership_cannot_change_pending_identity(self):
+        changes = {
+            "route_id": 18, "route_kind": "portal_transition",
+            "action_generation": 34, "lifecycle_transaction_id": LIFECYCLE + 1,
+            "graph_transaction_id": 107, "map_epoch": 814,
+            "origin_epoch": 814, "projection_epoch": 814,
+            "source": "target_follow", "intent_priority": 1,
+        }
+        for field, value in changes.items():
+            with self.subTest(field=field):
+                owner, dispatch = self._released_owner()
+                # A connector's mission kind can legitimately be endpoint;
+                # change both to prove a different route kind is rejected.
+                extra = ({"mission_route_kind": value}
+                         if field == "route_kind" else {})
+                self._adopt(owner, dispatch, **dict(extra, **{field: value}))
+                self.assertEqual(owner.pending_controller_lease_releases[17]["transaction_id"], 17)
+                self.assertEqual(owner.pending_controller_lease_release["transaction_id"], 17)
+                self.assertEqual(owner.last_released_route_transaction_id, 17)
+                self.assertTrue(owner._prepare_planning_cycle()[1])
+
+    def test_older_refresh_and_ack_cannot_regress_or_close_updated_release(self):
+        owner, dispatch = self._released_owner()
+        self._adopt(owner, dispatch)
+        self._adopt(owner, dispatch, transaction_id=18)
+        self.assertEqual(owner.pending_controller_lease_releases[17]["transaction_id"], 19)
+        owner._accept_controller_lease_release_ack(
+            _ack(route_id=17, transaction_id=17, action_generation=33)
+        )
+        self.assertTrue(owner.awaiting_controller_lease_release_ack)
+        self.assertEqual(owner.pending_controller_lease_releases[17]["transaction_id"], 19)
+
+    def test_refresh_of_predecessor_preserves_active_successor_and_other_release(self):
+        owner, dispatch = self._released_owner()
+        successor = _contract(route_id=18, transaction_id=22, action_generation=34)
+        owner._remember_controller_release_contract(successor)
+        owner.active_route_id = 18
+        owner.active_frontier = object()
+        owner.active_route_dispatch_contract = dict(successor)
+        owner.last_released_route_id = 18
+        owner.last_released_route_transaction_id = 22
+
+        self._adopt(owner, dispatch)
+        self.assertEqual(owner.pending_controller_lease_releases[17]["transaction_id"], 19)
+        self.assertEqual(owner.pending_controller_lease_releases[18], successor)
+        self.assertEqual(owner.pending_controller_lease_release, successor)
+        self.assertEqual(owner.active_route_dispatch_contract, successor)
+        self.assertEqual(owner.last_released_route_transaction_id, 22)
+
+        owner._accept_controller_lease_release_ack(
+            _ack(route_id=17, transaction_id=19, action_generation=33)
+        )
+        self.assertNotIn(17, owner.pending_controller_lease_releases)
+        self.assertEqual(owner.pending_controller_lease_releases[18], successor)
+        self.assertIn("controller_lease_release_ack_late", owner.events())
 
 
 if __name__ == "__main__":
