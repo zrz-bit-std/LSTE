@@ -306,7 +306,8 @@ class ExplorationTree:
                             and dot>=0.75*origin_dist
                         )
                     if behind_ok:
-                        branch['connection']='origin_return'
+                        branch['connection']='return'
+                        branch['origin_return']=True
                         branch['state']='return'
                         branch['authentication_state']='deduplicated'
                 self.branches[branch_id]=branch

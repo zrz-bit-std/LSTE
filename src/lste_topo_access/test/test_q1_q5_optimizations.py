@@ -23,7 +23,8 @@ class Q1OriginReturnBranchTest(unittest.TestCase):
         nid = tree.observe((7.2, 0.0), (7.2, 0.0), proposals, now=10.0, stamp=10.0, map_epoch=1)
         by_dir = {round(b["heading"], 2): b for b in tree.branches.values() if b["node_id"] == nid}
         self.assertEqual(by_dir[round(math.pi, 2)]["state"], "return")
-        self.assertEqual(by_dir[round(math.pi, 2)]["connection"], "origin_return")
+        self.assertEqual(by_dir[round(math.pi, 2)]["connection"], "return")
+        self.assertTrue(by_dir[round(math.pi, 2)].get("origin_return"))
         self.assertEqual(by_dir[0.0]["state"], "pending")
         self.assertEqual(by_dir[round(math.pi / 2.0, 2)]["state"], "pending")
 
@@ -132,6 +133,69 @@ class Q5LockedPreemptTest(unittest.TestCase):
         self.assertIsNone(host.target_parallax_goal)
         self.assertIsNone(host.target_reacquire_goal)
         self.assertIn("target_locked_preempted_auxiliary_route", events)
+
+
+    def test_turning_phase_allows_early_commit_in_place(self):
+        from global_frontier_portal_authentication import DoorwayAuthentication
+        host, task, _ = Q2EarlyCommitTest()._make_host(score=0.73, det_conf=0.71, stable_frames=3, neg_count=0)
+        auth = DoorwayAuthentication(4, 2, (6.6, 1.9), (6.6, 3.2))
+        auth.state = "turning"
+        ok, reason, _ = host._should_commit_in_place(task, auth)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "high_positive_early_commit")
+        self.assertTrue(auth.commit_in_place(12, 8, reason))
+        self.assertEqual(auth.state, "completed")
+
+
+class Q3FrozenRequestRegressionTest(unittest.TestCase):
+    def test_candidate_scoring_reads_tsp_attrs_from_self_not_frozen_request(self):
+        from dataclasses import dataclass
+        from global_frontier_candidate_scoring import GlobalFrontierCandidateScoringMixin
+        from global_frontier_models import FrontierCandidateRoute
+
+        @dataclass(frozen=True)
+        class FrozenReq:
+            unknown: object = None
+            occupied: object = None
+            steps: object = None
+            route_anchor_xy: tuple = (6.0, 3.5)
+            heading_reference: float = 1.5
+            route_seed: object = None
+            max_heading_delta: object = None
+            semantic_hint: object = None
+            semantic_pursuit: bool = False
+            robot_map: tuple = (6.0, 3.5)
+            map_to_physical_xy: object = None
+
+        host = types.SimpleNamespace()
+        host.heading_policy_enabled = False
+        host.structural_score_enabled = False
+        host.structure_weight = 0.16
+        host.semantic_hint_weight = 0.0
+        host.semantic_hint_max_distance = 12.0
+        host.place_sus_locked = set()
+        host.task_semantic_value_enabled = False
+        host.frontier_information = lambda unk, r, c: 20.0
+        host._candidate_region_pool = lambda req, cand, ctx, info: ("new", 0)
+        host._route_heading_penalty = lambda req, cell, xy: (0.0, 0.0)
+        host._frontier_candidate_score = GlobalFrontierCandidateScoringMixin._frontier_candidate_score.__get__(host)
+        host._score_frontier_endpoint = GlobalFrontierCandidateScoringMixin._score_frontier_endpoint.__get__(host)
+        host._is_child_room_local_ordering = True
+        host._preferred_local_wi_id = 102
+
+        cand_pref = FrontierCandidateRoute(
+            row=1, col=1, action_tier="local", place_hops=0, x=6.7, y=4.2,
+            path_distance=1.0, score_path_distance=1.0, work_item_id=102,
+        )
+        cand_other = FrontierCandidateRoute(
+            row=2, col=2, action_tier="local", place_hops=0, x=2.2, y=5.2,
+            path_distance=4.5, score_path_distance=4.5, work_item_id=101,
+        )
+        ctx = types.SimpleNamespace(source_place_id=2)
+        req = FrozenReq()
+        s1 = host._score_frontier_endpoint(req, 1, 1, cand_pref, ctx)
+        s2 = host._score_frontier_endpoint(req, 2, 2, cand_other, ctx)
+        self.assertGreater(s1[0][7], s2[0][7])
 
 
 if __name__ == "__main__":

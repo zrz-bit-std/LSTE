@@ -1589,7 +1589,7 @@ class GPBranchFrontierMixin:
         """Decide whether an ``inside`` branch should enter directly without U-turn."""
         if not getattr(self, "portal_auth_commit_in_place_enabled", False):
             return False, None, None
-        if task is None or auth is None or auth.state != "inside":
+        if task is None or auth is None or auth.state not in ("inside", "turning"):
             return False, None, None
         obs_tree = getattr(self, "gp_observation_tree", None)
         obs_junction = (
@@ -1800,6 +1800,17 @@ class GPBranchFrontierMixin:
                             getattr(self, "place_departure", None), "active", False)),
                     )
         elif auth.state == "turning":
+            task = getattr(self, "junction_portal_authentication", None)
+            should_commit, commit_reason, _live_eval = self._should_commit_in_place(task, auth)
+            if should_commit and self._can_commit_in_place_spatially(auth):
+                if auth.commit_in_place(
+                    auth.frontier_count_left, auth.frontier_count_right, commit_reason
+                ):
+                    portal = self._register_authenticated_gp_portal(auth, now)
+                    if portal is not None and self._commit_portal_in_place_entry(
+                        task, auth, portal, commit_reason, now=now,
+                    ):
+                        return
             auth.update_rotation(float(pose.theta), stable_samples=3)
             if auth.rotation_ready and auth.finish_turn(float(pose.theta)):
                 self.active_portal_authentication_phase = "returning"

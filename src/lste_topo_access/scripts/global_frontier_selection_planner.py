@@ -324,6 +324,8 @@ class GlobalFrontierSelectionPlannerMixin:
             )
         if getattr(self, "planning_should_preempt", lambda: False)():
             return None
+        self._is_child_room_local_ordering = False
+        self._preferred_local_wi_id = None
         _dfs = getattr(self, "place_dfs", None)
         _dfs_stack = () if _dfs is None else tuple(getattr(_dfs, "stack", ()) or ())
         if (
@@ -348,8 +350,8 @@ class GlobalFrontierSelectionPlannerMixin:
                 request.heading_reference,
                 tsp_inputs,
             )
-            request._is_child_room_local_ordering = True
-            request._preferred_local_wi_id = ordered_ids[0] if ordered_ids else None
+            self._is_child_room_local_ordering = True
+            self._preferred_local_wi_id = ordered_ids[0] if ordered_ids else None
         for frontier_row, frontier_col, candidate in rehydrated_candidates:
             scored = self._score_frontier_endpoint(
                 request,

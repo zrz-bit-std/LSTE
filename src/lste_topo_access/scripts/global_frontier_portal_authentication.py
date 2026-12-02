@@ -580,7 +580,7 @@ class DoorwayAuthentication:
 
     def commit_in_place(self, left_frontiers, right_frontiers, reason="commit_in_place"):
         """Complete authentication directly at the inside pose without U-turning."""
-        if self.state != "inside":
+        if self.state not in ("inside", "turning"):
             return False
         self.frontier_count_left = max(0, int(left_frontiers))
         self.frontier_count_right = max(0, int(right_frontiers))
