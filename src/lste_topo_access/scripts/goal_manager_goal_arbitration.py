@@ -646,7 +646,16 @@ class GoalManagerGoalArbitrationMixin:
                     revalidate(now)
                 return
         if not self.target_close_completion_eligible():
-            candidate_track_allowed = (
+            # Stable visual identity may complete from this safe viewpoint.
+            # Geometry still gates navigation-track promotion; completion
+            # retains the fresh close-box votes and hold time checked below.
+            locked_close_track = (
+                require_close_evidence
+                and getattr(self, "current_state", None) == STATE_LOCKED
+                and not getattr(self, "target_done_require_approach_terminal", True)
+                and bool(self.target_track_id)
+            )
+            candidate_track_allowed = locked_close_track or (
                 not getattr(self, "target_done_require_confirmed_track", True)
                 and not getattr(
                     self, "target_done_require_approach_terminal", True
@@ -654,9 +663,8 @@ class GoalManagerGoalArbitrationMixin:
                 and bool(self.target_track_id)
             )
             if not candidate_track_allowed:
-                # A lone or unconfirmed image must not complete the normal
-                # task. Benchmark candidate completion is an explicit,
-                # opt-in acceptance policy handled below.
+                # Unlocked candidates retain the explicit benchmark policy;
+                # a lone frame cannot satisfy the fresh close votes below.
                 self.reset_target_close_confirmation()
                 return
         det = self.target_detection_for_track(self.latest_dets)
