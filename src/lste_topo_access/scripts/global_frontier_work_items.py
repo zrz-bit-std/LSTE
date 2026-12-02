@@ -1102,6 +1102,48 @@ class PlaceWorkItemLedger:
             reopened.append(int(item["id"]))
         return reopened
 
+    def reopen_resolved_frontier_with_remaining_cells(
+        self,
+        place_id,
+        item_ids,
+        now,
+        reason="exhausted_with_remaining_frontier",
+        max_reopens=2,
+    ):
+        """Boundedly reopen resolved frontier WIs that still own remaining frontier cells."""
+        try:
+            place_id = int(place_id)
+        except (TypeError, ValueError):
+            return []
+        target_ids = set()
+        for raw_id in (item_ids or ()):
+            try:
+                target_ids.add(int(raw_id))
+            except (TypeError, ValueError):
+                continue
+        if not target_ids:
+            return []
+        reopened = []
+        for item in self._items.values():
+            if (
+                int(item.get("place_id", -1)) != place_id
+                or int(item.get("id", -1)) not in target_ids
+                or item.get("kind") != "frontier_observation"
+                or item.get("state") != WORK_RESOLVED
+                or int(item.get("remaining_frontier_reopen_count", 0) or 0) >= int(max_reopens)
+            ):
+                continue
+            item["state"] = WORK_UNRESOLVED
+            item["dismissed"] = False
+            item["resolution"] = None
+            item["last_reason"] = str(reason)
+            item["updated_at"] = float(now)
+            item["remaining_frontier_reopen_count"] = (
+                int(item.get("remaining_frontier_reopen_count", 0) or 0) + 1
+            )
+            reopened.append(int(item["id"]))
+        return sorted(reopened)
+
     def defer_portal_entries(self, place_id, keep_portal_id, now,
                              reason="lower_semantic_priority_deferred"):
         """Keep only the top semantic Portal entry active in this Place."""

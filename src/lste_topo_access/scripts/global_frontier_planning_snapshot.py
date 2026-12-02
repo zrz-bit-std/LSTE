@@ -853,6 +853,16 @@ class GlobalFrontierPlanningSnapshotMixin:
                     )
                     if reopen_helper(cur_pid, now_ts, reason="graph_exhausted_reopen_pruned"):
                         return
+                reopen_remaining = getattr(self, "_reopen_resolved_frontier_with_remaining_cells", None)
+                if callable(reopen_remaining) and cur_pid is not None:
+                    now_fn = getattr(self, "_now_sec", None)
+                    now_ts = (
+                        float(now_fn())
+                        if callable(now_fn)
+                        else float(rospy.Time.now().to_sec())
+                    )
+                    if reopen_remaining(cur_pid, now_ts, reason="graph_exhausted_remaining_frontier"):
+                        return
                 self.last_completion_gate_signature = None
                 if not self.frontier_exhausted:
                     self.frontier_exhausted = True
@@ -872,6 +882,20 @@ class GlobalFrontierPlanningSnapshotMixin:
                 return
 
             if completion_decision.action == "blocked_unresolved_obligations":
+                if not local_reobserve_available and not graph_transit_available:
+                    reopen_remaining = getattr(
+                        self, "_reopen_resolved_frontier_with_remaining_cells", None
+                    )
+                    cur_pid = getattr(self, "current_physical_place_id", None)
+                    if callable(reopen_remaining) and cur_pid is not None:
+                        now_fn = getattr(self, "_now_sec", None)
+                        now_ts = (
+                            float(now_fn())
+                            if callable(now_fn)
+                            else float(rospy.Time.now().to_sec())
+                        )
+                        if reopen_remaining(cur_pid, now_ts, reason="graph_blocked_remaining_frontier"):
+                            return
                 # This is an explicit graph failure, not exploration success.
                 # Do not set ``frontier_exhausted``: a future map/task event can
                 # change the evidence signature and reopen recovery.

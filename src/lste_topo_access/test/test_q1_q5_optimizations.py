@@ -356,5 +356,99 @@ class SnapshotAndCorridorStandoffTest(unittest.TestCase):
         self.assertEqual(res["id"], 2)
 
 
+    def test_distant_anchor_frontier_wi_blocks_far_standoff_completion(self):
+        from global_frontier_execution_resolution import GlobalFrontierExecutionResolutionMixin
+        wi = {
+            "id": 12,
+            "kind": "frontier_observation",
+            "anchor_xy": [12.46, -3.53],
+            "place_boundary_xy": [13.30, -4.88],
+        }
+        host = types.SimpleNamespace(
+            dead_end_check_distance=2.6,
+            current_physical_place_id=1,
+            _pass_policy_last_sig_by_place={},
+            active_work_item_id=12,
+            place_work_items=types.SimpleNamespace(get=lambda wid: wi if wid == 12 else None),
+            pose_odom=types.SimpleNamespace(x=9.53, y=0.94),
+            active_endpoint_observed_from_map=lambda *a, **kw: True,
+            mark_frontier_observed=lambda *a, **kw: None,
+            remember_completed_observation_source=lambda *a, **kw: None,
+            publish_status=lambda *a, **kw: None,
+            release_active_frontier=lambda *a, **kw: None,
+            active_route_id=12,
+            active_route_kind="frontier_endpoint",
+            active_best_path_distance=None,
+            active_best_goal_distance=None,
+            active_last_progress_signal=None,
+            active_frontier_region_id=1,
+            place_departure=types.SimpleNamespace(active=False),
+        )
+        fn = GlobalFrontierExecutionResolutionMixin.release_if_active_frontier_observed.__get__(host)
+        # Distant blind-corner WI (>2.6m from anchor) at 2.2m from waypoint -> must NOT complete early
+        self.assertFalse(fn(None, None, None, 0, 0, 11.55, 0.05, (9.53, 0.94), 2.2, 2.5, None))
+        # Reaching within 1.0m of waypoint -> allowed
+        self.assertTrue(fn(None, None, None, 0, 0, 11.55, 0.05, (10.70, 0.15), 0.9, 1.0, None))
+        # Close-range WI (<2.6m from robot) at 2.2m -> still allowed (no regression)
+        wi["anchor_xy"] = [10.5, 0.9]
+        wi["place_boundary_xy"] = [10.8, 0.9]
+        self.assertTrue(fn(None, None, None, 0, 0, 11.55, 0.05, (9.53, 0.94), 2.2, 2.5, None))
+
+    def test_reopen_resolved_frontier_with_remaining_cells_is_bounded(self):
+        from global_frontier_work_items import PlaceWorkItemLedger, WORK_RESOLVED, WORK_UNRESOLVED
+        ledger = PlaceWorkItemLedger(merge_radius=0.5)
+        wid = int(ledger.dispatch(1, (12.46, -3.53), 10.0))
+        ledger._items[wid]["state"] = WORK_RESOLVED
+        self.assertEqual(ledger._items[wid]["state"], WORK_RESOLVED)
+        self.assertEqual(ledger.reopen_resolved_frontier_with_remaining_cells(1, [wid], 12.0, max_reopens=2), [wid])
+        self.assertEqual(ledger._items[wid]["state"], WORK_UNRESOLVED)
+        ledger._items[wid]["state"] = WORK_RESOLVED
+        self.assertEqual(ledger.reopen_resolved_frontier_with_remaining_cells(1, [wid], 14.0, max_reopens=2), [wid])
+        ledger._items[wid]["state"] = WORK_RESOLVED
+        self.assertEqual(ledger.reopen_resolved_frontier_with_remaining_cells(1, [wid], 16.0, max_reopens=2), [])
+
+    def test_report_no_frontier_selection_reopens_remaining_frontier_on_blocked_and_complete(self):
+        from global_frontier_planning_snapshot import GlobalFrontierPlanningSnapshotMixin
+        reopen_calls = []
+
+        def fake_reopen(pid, now, reason=""):
+            reopen_calls.append((pid, now, reason))
+            return [12]
+
+        for action in ("complete_exploration", "blocked_unresolved_obligations"):
+            reopen_calls.clear()
+            host = types.SimpleNamespace(
+                portal_transaction=types.SimpleNamespace(active=False),
+                _reopen_pruned_observations_if_exhausted=lambda *a, **kw: [],
+                _reopen_resolved_frontier_with_remaining_cells=fake_reopen,
+                current_physical_place_id=1,
+                _now_sec=lambda: 200.0,
+                frontier_exhausted=False,
+                frontier_validation_budget_exhausted=False,
+                frontier_validation_pending=False,
+                publish_status=lambda *a, **kw: None,
+                last_place_graph_hop_skips=0,
+                last_observed_place_reentry_skips=0,
+                last_place_scope_skips=0,
+                last_graph_route_skips=0,
+                last_rejected_goal_skips=0,
+                last_invalid_map_skips=0,
+                clearance=0.3,
+                frontier_clearance=0.3,
+                graph_completion_gate_inputs=lambda *a, **kw: (None, False, False, False, None),
+                graph_completion_state=types.SimpleNamespace(
+                    decide=lambda *a, **kw: types.SimpleNamespace(
+                        action=action,
+                        transition=True,
+                        reason="test",
+                        state="BLOCKED",
+                        obligation_counts={},
+                    )
+                ),
+            )
+            GlobalFrontierPlanningSnapshotMixin._report_no_frontier_selection(host)
+            self.assertEqual(len(reopen_calls), 1, f"Expected reopen for {action}")
+
+
 if __name__ == "__main__":
     unittest.main()

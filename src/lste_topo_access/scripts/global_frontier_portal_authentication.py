@@ -1416,6 +1416,82 @@ class GlobalFrontierPortalAuthenticationMixin:
                 )
         return reopened
 
+    def _reopen_resolved_frontier_with_remaining_cells(
+        self,
+        place_id,
+        now,
+        reason="exhausted_with_remaining_frontier",
+        min_cells=None,
+        max_reopens=2,
+    ):
+        """Reopen resolved frontier WIs when graph has no work left yet frontier cells remain."""
+        try:
+            pid = int(place_id)
+        except (TypeError, ValueError):
+            return []
+        if pid <= 0:
+            return []
+        items = getattr(self, "place_work_items", None)
+        reopen_fn = (
+            None
+            if items is None
+            else getattr(items, "reopen_resolved_frontier_with_remaining_cells", None)
+        )
+        if not callable(reopen_fn):
+            return []
+        unres = getattr(items, "unresolved_count", None)
+        if callable(unres) and int(unres(pid) or 0) > 0:
+            return []
+        ledger = getattr(self, "portal_hypothesis_ledger", None)
+        if ledger is not None and callable(getattr(ledger, "snapshot", None)):
+            for rec in ledger.snapshot() or ():
+                if (
+                    isinstance(rec, dict)
+                    and rec.get("source_place_id") == pid
+                    and not rec.get("exploration_suppressed", False)
+                    and int(rec.get("crossing_count", 0) or 0) == 0
+                ):
+                    return []
+        evidence = getattr(self, "current_place_scope_frontier_work_evidence", None)
+        if not isinstance(evidence, dict):
+            return []
+        resolved_cells = evidence.get("resolved_frontier_cells") or ()
+        if not resolved_cells:
+            return []
+        cell_counts = {}
+        for entry in resolved_cells:
+            if not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                continue
+            try:
+                iid = int(entry[2])
+            except (TypeError, ValueError):
+                continue
+            cell_counts[iid] = cell_counts.get(iid, 0) + 1
+        threshold = int(
+            min_cells if min_cells is not None else getattr(self, "wi_min_support_cells", 6)
+        )
+        candidate_ids = sorted(iid for iid, cnt in cell_counts.items() if cnt >= threshold)
+        if not candidate_ids:
+            return []
+        reopened = reopen_fn(
+            pid,
+            candidate_ids,
+            now,
+            reason=reason,
+            max_reopens=max_reopens,
+        )
+        if reopened:
+            pub = getattr(self, "publish_status", None)
+            if callable(pub):
+                pub(
+                    "resolved_frontier_observations_reopened",
+                    place_id=pid,
+                    work_item_ids=reopened,
+                    reason=str(reason),
+                    cell_counts={iid: cell_counts[iid] for iid in reopened},
+                )
+        return reopened
+
     def _commit_portal_in_place_entry(self, task, auth, portal, reason, now=0.0):
         """Enter ``portal``'s destination Place directly from ``inside``."""
         if task is None or auth is None or not isinstance(portal, dict):

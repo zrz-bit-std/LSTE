@@ -1,5 +1,6 @@
 """Terminal and failure resolution for an active frontier route."""
 
+import math
 import rospy
 
 
@@ -141,6 +142,35 @@ class GlobalFrontierExecutionResolutionMixin:
             if corridor_extending
             else float(self.dead_end_check_distance)
         )
+        # Do not complete a distant/blind-corner frontier WI from a far-off
+        # standoff waypoint before the robot has approached the actual boundary.
+        active_wi_id = getattr(self, "active_work_item_id", None)
+        pose_odom = getattr(self, "pose_odom", None)
+        if active_wi_id is not None and pose_odom is not None:
+            ledger = getattr(self, "place_work_items", None)
+            active_wi = None
+            if ledger is not None:
+                getter = getattr(ledger, "get", None)
+                if callable(getter):
+                    active_wi = getter(active_wi_id)
+                elif callable(getattr(ledger, "snapshot", None)):
+                    for item in ledger.snapshot() or ():
+                        if isinstance(item, dict) and item.get("id") == active_wi_id:
+                            active_wi = item
+                            break
+            if isinstance(active_wi, dict) and active_wi.get("kind") == "frontier_observation":
+                rx, ry = float(pose_odom.x), float(pose_odom.y)
+                dists = []
+                for pt in (active_wi.get("anchor_xy"), active_wi.get("place_boundary_xy")):
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        try:
+                            px, py = float(pt[0]), float(pt[1])
+                        except (TypeError, ValueError):
+                            continue
+                        if math.isfinite(px) and math.isfinite(py):
+                            dists.append(math.hypot(px - rx, py - ry))
+                if dists and min(dists) > float(self.dead_end_check_distance):
+                    max_standoff = min(max_standoff, 1.0)
         if (
             distance >= max_standoff
             or not self.active_endpoint_observed_from_map(
