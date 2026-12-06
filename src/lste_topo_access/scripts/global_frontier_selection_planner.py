@@ -847,6 +847,18 @@ class GlobalFrontierSelectionPlannerMixin:
             )
             if selected is not None:
                 return selected
+            if getattr(self, "frontier_action_policy", "legacy_scalar") == "bfs_fifo":
+                selected = self._select_frontier_decision_candidate(
+                    frontier_decision_candidates,
+                    (ACTION_ADJACENT, ACTION_LOCAL, ACTION_PROBE, "unconstrained"),
+                    request,
+                    durable_work_item=True,
+                )
+                if selected is not None:
+                    return selected
+                return self._select_score_pool_candidate(
+                    pools, (ACTION_ADJACENT, ACTION_PROBE, ACTION_LOCAL, "unconstrained"), request,
+                )
             if getattr(self, "frontier_action_policy", "legacy_scalar") not in ("event_pareto", "bfs_fifo"):
                 return self._select_score_pool_candidate(
                     pools, (ACTION_PROBE, ACTION_LOCAL), request,
@@ -880,9 +892,16 @@ class GlobalFrontierSelectionPlannerMixin:
         if selected is not None:
             return selected
         self.last_frontier_decision = None
-        return self._select_context_portal_transition(
+        portal_sel = self._select_context_portal_transition(
             request, context, portal_sources,
         )
+        if portal_sel is not None:
+            return portal_sel
+        if getattr(self, "frontier_action_policy", "legacy_scalar") == "bfs_fifo":
+            return self._select_score_pool_candidate(
+                pools, (ACTION_ADJACENT, ACTION_PROBE, ACTION_LOCAL, "unconstrained"), request,
+            )
+        return None
 
     def _select_graph_plan_candidate(self, candidates, plan, request):
         """Select only a candidate carrying the planner's durable identity."""
@@ -1046,6 +1065,13 @@ class GlobalFrontierSelectionPlannerMixin:
                 allowed_region_tiers=(None if durable_work_item else request.allowed_region_tiers),
                 decision_epoch=decision_epoch,
             )
+            if decision.selected is None and not durable_work_item and request.allowed_region_tiers is not None:
+                decision = select_bfs_frontier_action(
+                    candidates,
+                    allowed_categories=tuple(allowed_categories or FRONTIER_ACTION_ORDER),
+                    allowed_region_tiers=None,
+                    decision_epoch=decision_epoch,
+                )
         else:
             decision = select_frontier_action(
                 candidates,

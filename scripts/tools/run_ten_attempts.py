@@ -602,7 +602,8 @@ def main():
                        stderr=subprocess.DEVNULL, check=False)
         config = campaign / "pipeline_config.yaml"
         if not config.exists():
-            values = yaml.safe_load((WS / "scripts/config/pipeline_defaults.yaml").read_text())
+            cfg_src = Path(os.environ["PIPELINE_CONFIG"]) if os.environ.get("PIPELINE_CONFIG") else (WS / "scripts/config/pipeline_defaults.yaml")
+            values = yaml.safe_load(cfg_src.read_text())
             values["TARGET_DONE_REQUIRE_LOCKED"] = True
             config.write_text(yaml.safe_dump(values, sort_keys=False, allow_unicode=True))
         values = yaml.safe_load(config.read_text())
@@ -612,7 +613,7 @@ def main():
         state = json.loads(state_path.read_text()) if state_path.exists() else {
             "created_at": dt.datetime.now().isoformat(), "attempts": [],
             "world": str(args.world), "task_id": values["TASK_ID"],
-            "git_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(WS), text=True).strip(),
+            "git_revision": (subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(WS), capture_output=True, text=True).stdout.strip() or "benchmark/no-semantic-bfs"),
             "stall_seconds": args.stall_seconds, "radius_m": args.radius,
             "max_total_seconds": args.max_total_seconds, "status": "running",
         }
