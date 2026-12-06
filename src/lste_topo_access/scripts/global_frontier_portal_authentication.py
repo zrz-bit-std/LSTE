@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import math
 import time
 
+from global_frontier_bfs_policy import rank_bfs_junction_rooms
 from global_frontier_portal_crossing import portal_signed_distance, portal_section_destination
 
 
@@ -1060,6 +1061,9 @@ class GlobalFrontierPortalAuthenticationMixin:
             return []
         tree = getattr(self, "gp_exploration_tree", None)
         ranked = observation_tree.finish_junction(task.node_id)
+        bfs_fifo_mode = getattr(self, "frontier_action_policy", "") == "bfs_fifo"
+        if bfs_fifo_mode:
+            ranked = rank_bfs_junction_rooms(ranked)
         if tree is not None:
             top_entry_created = False
             for room in ranked:
@@ -1190,7 +1194,7 @@ class GlobalFrontierPortalAuthenticationMixin:
                         if (
                             not portal["exploration_suppressed"]
                             and not already_entered
-                            and not top_entry_created
+                            and (bfs_fifo_mode or not top_entry_created)
                         ):
                             # Only the highest-semantic Portal gets an active
                             # entry WorkItem.  Clear the source Place's local
@@ -1206,7 +1210,7 @@ class GlobalFrontierPortalAuthenticationMixin:
                             source_place_id = portal.get("source_place_id")
                             item_ledger = getattr(self, "place_work_items", None)
                             pruned = []
-                            if item_ledger is not None:
+                            if item_ledger is not None and not bfs_fifo_mode:
                                 prune = getattr(
                                     item_ledger,
                                     "prune_frontier_observations",

@@ -12,6 +12,7 @@ from global_frontier_action_policy import (
     ACTION_VIEWPOINT_RETRY,
     unique_action_tiers,
 )
+from global_frontier_bfs_policy import select_bfs_frontier_action
 from global_frontier_frontier_decision import (
     FRONTIER_ACTION_ORDER,
     candidate_from_route,
@@ -710,7 +711,7 @@ class GlobalFrontierSelectionPlannerMixin:
             # controller ownership boundary and must only be emitted by the
             # exhausted graph invalidation path.
             return None
-        if getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
+        if getattr(self, "frontier_action_policy", "legacy_scalar") in ("event_pareto", "bfs_fifo"):
             selected = self._select_frontier_decision_candidate(
                 frontier_decision_candidates, ("viewpoint_retry",), request,
             )
@@ -725,7 +726,7 @@ class GlobalFrontierSelectionPlannerMixin:
         # bonus. Prefer a legal WorkItem on that half-plane before generic
         # local/adjacent frontier work; absent such evidence this pool is
         # empty and the normal policy below is unchanged.
-        if getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
+        if getattr(self, "frontier_action_policy", "legacy_scalar") in ("event_pareto", "bfs_fifo"):
             selected = self._select_frontier_decision_candidate(
                 frontier_decision_candidates, ("target_direction",), request,
             )
@@ -804,7 +805,7 @@ class GlobalFrontierSelectionPlannerMixin:
                 )
                 if selected is not None:
                     return selected
-            if getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
+            if getattr(self, "frontier_action_policy", "legacy_scalar") in ("event_pareto", "bfs_fifo"):
                 selected = self._select_frontier_decision_candidate(
                     frontier_decision_candidates,
                     (ACTION_ADJACENT, ACTION_LOCAL, ACTION_PROBE),
@@ -812,7 +813,7 @@ class GlobalFrontierSelectionPlannerMixin:
                 )
                 if selected is not None:
                     return selected
-            if getattr(self, "frontier_action_policy", "legacy_scalar") != "event_pareto":
+            if getattr(self, "frontier_action_policy", "legacy_scalar") not in ("event_pareto", "bfs_fifo"):
                 selected = self._select_score_pool_candidate(
                     pools, (ACTION_ADJACENT,), request,
                 )
@@ -824,7 +825,7 @@ class GlobalFrontierSelectionPlannerMixin:
             # of Portal probes starves room coverage and the Place can never
             # reach its exit phase.
             if local_work_pending:
-                if getattr(self, "frontier_action_policy", "legacy_scalar") != "event_pareto":
+                if getattr(self, "frontier_action_policy", "legacy_scalar") not in ("event_pareto", "bfs_fifo"):
                     selected = self._select_score_pool_candidate(
                         pools, (ACTION_LOCAL,), request,
                     )
@@ -846,14 +847,14 @@ class GlobalFrontierSelectionPlannerMixin:
             )
             if selected is not None:
                 return selected
-            if getattr(self, "frontier_action_policy", "legacy_scalar") != "event_pareto":
+            if getattr(self, "frontier_action_policy", "legacy_scalar") not in ("event_pareto", "bfs_fifo"):
                 return self._select_score_pool_candidate(
                     pools, (ACTION_PROBE, ACTION_LOCAL), request,
                 )
             return None
 
         if ACTION_PROBE in policy_action_tiers:
-            if getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
+            if getattr(self, "frontier_action_policy", "legacy_scalar") in ("event_pareto", "bfs_fifo"):
                 selected = self._select_frontier_decision_candidate(
                     frontier_decision_candidates,
                     policy_action_tiers,
@@ -866,7 +867,7 @@ class GlobalFrontierSelectionPlannerMixin:
             )
             if selected is not None:
                 return selected
-        if getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
+        if getattr(self, "frontier_action_policy", "legacy_scalar") in ("event_pareto", "bfs_fifo"):
             selected = self._select_frontier_decision_candidate(
                 frontier_decision_candidates,
                 policy_action_tiers,
@@ -968,7 +969,7 @@ class GlobalFrontierSelectionPlannerMixin:
                 if callable(publish):
                     publish("graph_candidate_identity_unavailable", **report)
             return None
-        if getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
+        if getattr(self, "frontier_action_policy", "legacy_scalar") in ("event_pareto", "bfs_fifo"):
             selected_route = self._select_frontier_decision_candidate(
                 matching, FRONTIER_ACTION_ORDER, request,
                 durable_work_item=bool(tsp_work_item_order
@@ -1031,23 +1032,33 @@ class GlobalFrontierSelectionPlannerMixin:
         """Select one legal local action without reading the scalar score."""
         if not candidates:
             return None
-        decision = select_frontier_action(
-            candidates,
-            allowed_categories=tuple(allowed_categories or FRONTIER_ACTION_ORDER),
-            # Memory tiers rank raw frontiers, not an exact unresolved TSP
-            # obligation in the current Place. Parent WI must remain executable
-            # after its region becomes a revisit. All hard candidate ownership,
-            # coverage and route checks still run in select_frontier_action.
-            allowed_region_tiers=(None if durable_work_item else request.allowed_region_tiers),
-            decision_epoch=(
-                getattr(request.components, "epoch", None),
-                getattr(self, "current_physical_place_id", None),
-                getattr(self, "last_work_item_created", None),
-                getattr(self, "last_portal_hypothesis_id", None),
-            ),
+        policy_name = getattr(self, "frontier_action_policy", "event_pareto")
+        decision_epoch = (
+            getattr(request.components, "epoch", None),
+            getattr(self, "current_physical_place_id", None),
+            getattr(self, "last_work_item_created", None),
+            getattr(self, "last_portal_hypothesis_id", None),
         )
+        if policy_name == "bfs_fifo":
+            decision = select_bfs_frontier_action(
+                candidates,
+                allowed_categories=tuple(allowed_categories or FRONTIER_ACTION_ORDER),
+                allowed_region_tiers=(None if durable_work_item else request.allowed_region_tiers),
+                decision_epoch=decision_epoch,
+            )
+        else:
+            decision = select_frontier_action(
+                candidates,
+                allowed_categories=tuple(allowed_categories or FRONTIER_ACTION_ORDER),
+                # Memory tiers rank raw frontiers, not an exact unresolved TSP
+                # obligation in the current Place. Parent WI must remain executable
+                # after its region becomes a revisit. All hard candidate ownership,
+                # coverage and route checks still run in select_frontier_action.
+                allowed_region_tiers=(None if durable_work_item else request.allowed_region_tiers),
+                decision_epoch=decision_epoch,
+            )
         self.last_frontier_decision = {
-            "policy": "event_pareto",
+            "policy": policy_name,
             "category": decision.category,
             "candidate_count": len(decision.feasible) + len(decision.rejected),
             "feasible_count": len(decision.feasible),
@@ -1080,7 +1091,7 @@ class GlobalFrontierSelectionPlannerMixin:
         if publish is not None:
             publish(
                 "frontier_action_selected",
-                policy="event_pareto",
+                policy=policy_name,
                 category=decision.category,
                 candidate_count=self.last_frontier_decision["candidate_count"],
                 feasible_count=self.last_frontier_decision["feasible_count"],

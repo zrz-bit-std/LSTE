@@ -217,6 +217,7 @@ install(FILES
   scripts/gp_frontier_sparse_gp.py
   scripts/global_frontier_grid.py
   scripts/global_frontier_action_policy.py
+  scripts/global_frontier_bfs_policy.py
   scripts/global_frontier_completion_gate.py
   scripts/global_frontier_completion_recovery.py
   scripts/global_frontier_event_graph.py

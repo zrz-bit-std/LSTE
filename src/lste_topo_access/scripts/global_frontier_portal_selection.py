@@ -1457,8 +1457,11 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                     room_score = float(record.get("semantic_score"))
                 except (TypeError, ValueError):
                     room_score = None
-            if self.portal_turn_needs_positive_room(
-                    route_heading_delta, room_score):
+            if (
+                getattr(self, "task_semantic_value_enabled", True)
+                and self.portal_turn_needs_positive_room(
+                    route_heading_delta, room_score)
+            ):
                 if forward_alternatives is None:
                     forward_alternatives = self._portal_forward_alternatives(
                         request, portal_sources,
@@ -1880,8 +1883,21 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 continue
             rank = portal_class_rank.get(action_class, 0)
             best_rank = portal_class_rank.get(portal_best_class, -1)
-            if rank < best_rank or (rank == best_rank and score <= portal_best_score):
-                continue
+            if getattr(self, "frontier_action_policy", "") == "bfs_fifo":
+                # In BFS-FIFO mode, rank by class then earliest portal hypothesis ID (FIFO)
+                hyp_id = (
+                    int(hypothesis["id"])
+                    if isinstance(hypothesis, dict) and hypothesis.get("id") is not None
+                    else 10**9
+                )
+                effective_score = (-hyp_id, -float(path_distance))
+                if rank < best_rank or (rank == best_rank and portal_best_class is not None and effective_score <= portal_best_score):
+                    continue
+                score_key = effective_score
+            else:
+                if rank < best_rank or (rank == best_rank and score <= portal_best_score):
+                    continue
+                score_key = score
             portal_best = (
                 endpoint_row,
                 endpoint_col,
@@ -1903,7 +1919,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 graph_action.kind,
                 graph_action.reason,
             )
-            portal_best_score = score
+            portal_best_score = score_key
             portal_best_hypothesis = hypothesis
             portal_best_class = action_class
 

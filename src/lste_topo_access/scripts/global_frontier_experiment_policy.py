@@ -102,6 +102,19 @@ _METHODS = {
         graph_route_planner=True,
         event_driven_deliberation=True,
     ),
+    # Benchmark traverse arm: keep GP branch/portal discovery, WorkItem memory,
+    # and the same WeDetect/GoalManager completion gate, while disabling all
+    # semantic ranking/hints and branch-first DFS commitment in favor of
+    # shallow-first FIFO breadth-first traversal.
+    "bfs_no_semantic": ExplorationMethodCapabilities(
+        "bfs_no_semantic", True, True, True, False, False, False, False,
+        task_semantic_value=False,
+        branch_first=False,
+        frontier_action_policy="bfs_fifo",
+        graph_route_planner=False,
+        event_driven_deliberation=True,
+        gp_portal_assistance=True,
+    ),
 }
 
 

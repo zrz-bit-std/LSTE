@@ -331,12 +331,22 @@ class GPBranchFrontierMixin:
 
     def _gp_room_semantic_score(self, labels):
         """Score one observed room with the current task's S_env vocabulary."""
+        if (
+            getattr(self, "frontier_action_policy", "") == "bfs_fifo"
+            or not getattr(self, "task_semantic_value_enabled", True)
+        ):
+            return 0.0
         belief = getattr(self, "semantic_place_belief", None)
         intent = None if belief is None else belief.intent
         return semantic_room_score(intent, labels)
 
     def _gp_room_semantic_evidence(self, labels):
         """Return task-conditioned room score and negative-clue counts."""
+        if (
+            getattr(self, "frontier_action_policy", "") == "bfs_fifo"
+            or not getattr(self, "task_semantic_value_enabled", True)
+        ):
+            return {"score": 0.0, "negative_unique_count": 0, "negative_instance_count": 0}
         belief = getattr(self, "semantic_place_belief", None)
         intent = None if belief is None else belief.intent
         return semantic_room_evidence(intent, labels)
@@ -1622,7 +1632,11 @@ class GPBranchFrontierMixin:
 
     def _should_commit_in_place(self, task, auth):
         """Decide whether an ``inside`` branch should enter directly without U-turn."""
-        if not getattr(self, "portal_auth_commit_in_place_enabled", False):
+        if (
+            getattr(self, "frontier_action_policy", "") == "bfs_fifo"
+            or not getattr(self, "branch_first_enabled", True)
+            or not getattr(self, "portal_auth_commit_in_place_enabled", False)
+        ):
             return False, None, None
         if task is None or auth is None or auth.state not in ("inside", "turning"):
             return False, None, None

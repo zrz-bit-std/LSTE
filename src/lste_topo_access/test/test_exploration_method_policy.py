@@ -30,6 +30,7 @@ class ExplorationMethodPolicyTest(unittest.TestCase):
                 "place_portal_workitem",
                 "place_portal_workitem_legacy_rank",
                 "place_portal_workitem_strict",
+                "bfs_no_semantic",
             ),
         )
         tree = resolve_exploration_method("gp_branch_tree")

@@ -97,7 +97,7 @@ class GlobalFrontierCandidateScoringMixin(GlobalFrontierCandidateLifecycleMixin)
             candidate.score_path_distance,
             (candidate.x, candidate.y),
             heading_penalty,
-            request.semantic_hint,
+            request.semantic_hint if getattr(self, "semantic_hint_enabled", True) else None,
         )
         if (
             getattr(self, "_is_child_room_local_ordering", False)
@@ -108,7 +108,8 @@ class GlobalFrontierCandidateScoringMixin(GlobalFrontierCandidateLifecycleMixin)
             if pref_wi is not None and candidate.work_item_id == pref_wi:
                 score += 1.8
         if (
-            context.source_place_id is not None
+            getattr(self, "frontier_action_policy", "") != "bfs_fifo"
+            and context.source_place_id is not None
             and int(context.source_place_id) in getattr(self, "place_sus_locked", ())
         ):
             hotspots = getattr(self, "semantic_hotspots", None)
@@ -166,7 +167,8 @@ class GlobalFrontierCandidateScoringMixin(GlobalFrontierCandidateLifecycleMixin)
             ranking_action_tier,
         )
         pursuit_candidate = bool(
-            request.semantic_pursuit
+            getattr(self, "semantic_hint_enabled", True)
+            and request.semantic_pursuit
             and semantic_hint_is_forward(
                 request.robot_map, request.semantic_hint, (candidate.x, candidate.y),
             )
