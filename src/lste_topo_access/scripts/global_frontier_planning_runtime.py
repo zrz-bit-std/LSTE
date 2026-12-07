@@ -484,6 +484,19 @@ class GlobalFrontierPlanningRuntimeMixin:
             active_cell, selection_mode, wait_for_validation = (
                 self.select_next_active_frontier(snapshot)
             )
+            if active_cell is None and getattr(self, "frontier_action_policy", "") == "bfs_fifo":
+                wait_count = getattr(self, "_bfs_wait_none_count", 0) + 1 if wait_for_validation else 0
+                self._bfs_wait_none_count = wait_count
+                if not wait_for_validation or wait_count >= 15:
+                    from global_frontier_bfs_policy import select_bfs_fallback_candidate
+                    bfs_cand = select_bfs_fallback_candidate(self, snapshot)
+                    if bfs_cand is not None:
+                        active_cell = bfs_cand
+                        selection_mode = "bfs_unresolved_fallback"
+                        wait_for_validation = False
+                        self._bfs_wait_none_count = 0
+            else:
+                self._bfs_wait_none_count = 0
             selection_elapsed = time.monotonic() - selection_started
             if selection_elapsed > 1.0:
                 report = getattr(

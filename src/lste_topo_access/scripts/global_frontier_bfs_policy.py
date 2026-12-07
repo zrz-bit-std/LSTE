@@ -159,3 +159,125 @@ def rank_bfs_junction_rooms(rooms):
     for rank, room in enumerate(ordered, start=1):
         room["priority"] = rank
     return ordered
+
+
+def select_bfs_fallback_candidate(planner, snapshot):
+    """Fallback for bfs_no_semantic when current-place pools are empty.
+
+    Iterates unresolved WorkItems and uncrossed Portals in FIFO order across
+    known topology so BFS traversal does not deadlock with active=False after
+    completing one wing of a cyclic environment.
+    """
+    import math
+
+    message = getattr(snapshot, "message", None)
+    route_graph = getattr(snapshot, "route_graph", None)
+    route_steps = None if route_graph is None else getattr(route_graph, "route_steps", None)
+    robot = getattr(snapshot, "robot_map", None)
+    if message is None or route_steps is None or robot is None:
+        return None
+    resolution = max(1e-6, float(getattr(getattr(message, "info", None), "resolution", 0.05) or 0.05))
+    nearest_fn = getattr(planner, "nearest_reachable_cell", None)
+    cell_xy_fn = getattr(planner, "cell_xy", None)
+    if not callable(nearest_fn) or not callable(cell_xy_fn):
+        return None
+
+    candidates = []
+    items_mgr = getattr(planner, "place_work_items", None)
+    snap_fn = None if items_mgr is None else getattr(items_mgr, "snapshot", None)
+    work_records = (snap_fn() if callable(snap_fn) else ()) or ()
+    for item in work_records:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("state", "")) != "unresolved":
+            continue
+        if bool(item.get("exploration_suppressed", False)):
+            continue
+        kind = str(item.get("kind", ""))
+        if kind == "portal_exit" and str(item.get("exit_state", "")).strip().lower() == "dormant":
+            continue
+        xy = item.get("anchor_xy")
+        if not (isinstance(xy, (list, tuple)) and len(xy) >= 2):
+            if item.get("x") is not None and item.get("y") is not None:
+                xy = (float(item["x"]), float(item["y"]))
+            else:
+                continue
+        item_id = int(item.get("id") or 0)
+        candidates.append(("work_item", item_id, (float(xy[0]), float(xy[1]))))
+
+    ledger = getattr(planner, "portal_hypothesis_ledger", None)
+    p_snap_fn = None if ledger is None else getattr(ledger, "snapshot", None)
+    portal_records = (
+        sorted(ledger.items()) if isinstance(ledger, dict)
+        else [(int(r.get("id") or 0), r) for r in (p_snap_fn() if callable(p_snap_fn) else ()) if isinstance(r, dict)]
+    )
+    if portal_records:
+        for pid, prec in portal_records:
+            if not isinstance(prec, dict):
+                continue
+            if int(prec.get("crossing_count", 0) or 0) > 0:
+                continue
+            if bool(prec.get("exploration_suppressed", False)):
+                continue
+            xy = prec.get("destination") or prec.get("gate")
+            if isinstance(xy, (list, tuple)) and len(xy) >= 2:
+                candidates.append(("portal", int(pid), (float(xy[0]), float(xy[1]))))
+
+    if not candidates:
+        return None
+
+    tried = getattr(planner, "_bfs_fallback_counts", None)
+    if not isinstance(tried, dict):
+        tried = {}
+        planner._bfs_fallback_counts = tried
+
+    candidates.sort(key=lambda c: (tried.get((c[0], c[1]), 0), 0 if c[0] == "work_item" else 1, c[1]))
+    for kind, item_id, xy in candidates:
+        key = (kind, item_id)
+        if tried.get(key, 0) >= 3:
+            continue
+        cell = nearest_fn(message, route_steps, xy[0], xy[1])
+        if cell is None:
+            continue
+        row, col = int(cell[0]), int(cell[1])
+        steps = route_steps[row, col]
+        if steps < 0:
+            continue
+        goal = cell_xy_fn(message, row, col)
+        if math.hypot(float(goal[0]) - float(robot[0]), float(goal[1]) - float(robot[1])) < 0.6:
+            continue
+        validation = getattr(route_graph, "validation", None)
+        costmap_dist_fn = getattr(planner, "candidate_costmap_distance", None)
+        cm_dist = None
+        if validation is not None and callable(costmap_dist_fn):
+            cm_dist = costmap_dist_fn(validation, float(goal[0]), float(goal[1]))
+            if cm_dist is None:
+                continue
+        tried[key] = tried.get(key, 0) + 1
+        path_distance = float(cm_dist) if cm_dist is not None else max(0.6, float(steps) * resolution)
+        pub = getattr(planner, "publish_status", None)
+        if callable(pub):
+            pub("bfs_unresolved_fallback", kind=kind, item_id=item_id, goal=[round(float(goal[0]), 3), round(float(goal[1]), 3)])
+        return (
+            row,
+            col,
+            float(goal[0]),
+            float(goal[1]),
+            float(path_distance),
+            0.0,
+            0.0,
+            -float(path_distance),
+            None,
+            1,
+            "frontier_endpoint",
+            None,
+            None,
+            None,
+            0,
+            None,
+            False,
+            "observe_local_work",
+            "bfs_unresolved_fallback",
+            None,
+        )
+    return None

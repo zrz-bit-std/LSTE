@@ -813,6 +813,16 @@ class GoalManagerTargetFollowMixin:
                 remaining_seconds=round(self.target_terminal_reobserve_until - now, 3),
             )
             return None
+        if not self.target_follow_confirmed:
+            parallax = self._target_parallax_observation_goal(now)
+            if parallax is not None:
+                self.target_terminal_reobserve_pending = False
+                self.goal_source = "target_parallax"
+                self.set_navigation_hold(False, "target_parallax_retry")
+                return parallax
+            self.target_terminal_reobserve_pending = False
+            self.set_navigation_hold(False, "target_terminal_unconfirmed_release")
+            return None
         self.target_terminal_reobserve_pending = False
         self.target_execution_state = "TARGET_TERMINAL_OBSERVING"
         self.goal_source = "target_terminal_observation"

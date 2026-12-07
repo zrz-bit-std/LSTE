@@ -604,7 +604,7 @@ def main():
         if not config.exists():
             cfg_src = Path(os.environ["PIPELINE_CONFIG"]) if os.environ.get("PIPELINE_CONFIG") else (WS / "scripts/config/pipeline_defaults.yaml")
             values = yaml.safe_load(cfg_src.read_text())
-            values["TARGET_DONE_REQUIRE_LOCKED"] = True
+            values.setdefault("TARGET_DONE_REQUIRE_LOCKED", True)
             config.write_text(yaml.safe_dump(values, sort_keys=False, allow_unicode=True))
         values = yaml.safe_load(config.read_text())
         args.world = WS / values["WORLD"]
