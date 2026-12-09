@@ -53,7 +53,7 @@ WORK_EXIT_BLOCKED = "blocked"
 class PlaceWorkItemLedger:
     """Keep a small lifecycle ledger for frontier observations per Place."""
 
-    def __init__(self, merge_radius, viewpoint_merge_radius=None):
+    def __init__(self, merge_radius, viewpoint_merge_radius=None, attempt_decoupling_enabled=True):
         self.merge_radius = max(0.05, float(merge_radius))
         # ``merge_radius`` identifies one physical unknown boundary across
         # SLAM snapshots.  It must not also collapse distinct recovery poses:
@@ -70,6 +70,8 @@ class PlaceWorkItemLedger:
         self._next_attempt_id = 1
         self._items = {}
         self._closed_place_ids = set()
+        self.attempt_decoupling_enabled = bool(attempt_decoupling_enabled)
+        self.closed_on_attempt_failure_count = 0
 
     @staticmethod
     def _normalise_support(support_cells):
@@ -1283,7 +1285,18 @@ class PlaceWorkItemLedger:
             attempt_id is not None and int(active["id"]) != int(attempt_id)
         ):
             return item, None
-        return item, self._finish_active_attempt(item, state, now, reason)
+        finished = self._finish_active_attempt(item, state, now, reason)
+        if (
+            not getattr(self, "attempt_decoupling_enabled", True)
+            and item.get("kind") not in ("portal_entry", "portal_exit")
+        ):
+            item["state"] = WORK_RESOLVED
+            item["last_reason"] = "coupled_attempt_failure:%s" % str(reason)
+            item["updated_at"] = float(now)
+            self.closed_on_attempt_failure_count = int(
+                getattr(self, "closed_on_attempt_failure_count", 0)
+            ) + 1
+        return item, finished
 
     def settle(self, item_id, state, now, reason):
         """Compatibility facade for old lifecycle callers.

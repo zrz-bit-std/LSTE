@@ -15,6 +15,7 @@ from global_frontier_portal_certification_wall import (
 
 def _certification_cache_key(
     transition, radius, margin, structural_occupied, minimum_wall_span_cells,
+    cut_certification_enabled=True,
 ):
     """Describe evidence that is immutable during one selection pass."""
     return (
@@ -27,12 +28,13 @@ def _certification_cache_key(
         margin,
         structural_occupied is not None,
         minimum_wall_span_cells,
+        bool(cut_certification_enabled),
     )
 
 
 def _certify_transition(
     known_free, structural_occupied, transition, radius, margin,
-    minimum_wall_span_cells,
+    minimum_wall_span_cells, cut_certification_enabled=True,
 ):
     """Return ``(accepted, opening_cell)`` for one topology edge.
 
@@ -40,6 +42,8 @@ def _certify_transition(
     structural occupancy is available, the wall scan identifies the exact
     throat cell that is a persistent architectural opening.
     """
+    if not cut_certification_enabled:
+        return True, transition.portal_cell
     if not is_structural_cut(known_free, transition, radius, margin):
         return False, None
     if structural_occupied is None:
@@ -71,6 +75,7 @@ def certified_route_place_transitions(
     labels, steps, known_free, target_row, target_col, source_label,
     throat_radius_cells, window_margin_cells=None, cache=None,
     structural_occupied=None, minimum_wall_span_cells=None,
+    cut_certification_enabled=True,
 ):
     """Return crossings with both local-cut and wall-opening evidence.
 
@@ -97,6 +102,7 @@ def certified_route_place_transitions(
             margin,
             structural_occupied,
             minimum_wall_span_cells,
+            cut_certification_enabled=cut_certification_enabled,
         )
         accepted, opening_cell = _cached_certification(
             cache,
@@ -108,6 +114,7 @@ def certified_route_place_transitions(
                 radius,
                 margin,
                 minimum_wall_span_cells,
+                cut_certification_enabled=cut_certification_enabled,
             ),
         )
         if accepted:
@@ -167,6 +174,7 @@ def certified_adjacent_place_transitions(
     labels, steps, known_free, source_label, throat_radius_cells,
     closed_labels=None, max_candidates=32, window_margin_cells=None,
     cache=None, structural_occupied=None, minimum_wall_span_cells=None,
+    cut_certification_enabled=True,
 ):
     """Return first certified doorway edges without relying on frontiers."""
     if labels is None or steps is None or labels.shape != steps.shape:
@@ -201,6 +209,7 @@ def certified_adjacent_place_transitions(
                 cache=cache,
                 structural_occupied=structural_occupied,
                 minimum_wall_span_cells=minimum_wall_span_cells,
+                cut_certification_enabled=cut_certification_enabled,
             )
             if not candidates:
                 continue

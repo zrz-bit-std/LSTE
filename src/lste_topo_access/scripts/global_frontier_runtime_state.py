@@ -249,6 +249,9 @@ class GlobalFrontierRuntimeStateMixin:
         self.place_work_items = PlaceWorkItemLedger(
             self.completed_radius,
             viewpoint_merge_radius=0.25,
+            attempt_decoupling_enabled=getattr(
+                self, "wi_attempt_decoupling_enabled", True
+            ),
         )
         # Keep the selected topological boundary independently from the route
         # kind. ``frontier_endpoint`` may be the first safe endpoint inside an

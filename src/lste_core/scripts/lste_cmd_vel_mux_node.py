@@ -93,6 +93,9 @@ class CmdVelMuxNode:
         # dives toward a wall it can already see, independent of the goal or
         # the global plan.
         self.scan_topic = rospy.get_param("~scan_topic", "/pro3/rlscan")
+        self.governor_enabled = str(
+            rospy.get_param("~governor_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
         self.governor_decel = max(
             0.05, float(rospy.get_param("~governor_decel", 0.60))
         )
@@ -359,6 +362,8 @@ class CmdVelMuxNode:
         the robot can always halt before the nearest obstacle it can see, no
         matter what upstream layer commanded the motion.
         """
+        if not getattr(self, "governor_enabled", True):
+            return linear, None, "governor_disabled"
         if linear <= 0.0:
             return linear, None, "not_forward"
         with self.lock:

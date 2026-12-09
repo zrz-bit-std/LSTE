@@ -166,6 +166,8 @@
   <arg name="room_turn_soft_limit_deg" default="60.0"/>
   <arg name="room_turn_straight_score_tolerance" default="0.25"/>
   <arg name="conservative_portal_prefilter_enabled" default="true"/>
+  <arg name="portal_cut_certification_enabled" default="true"/>
+  <arg name="wi_attempt_decoupling_enabled" default="true"/>
   <arg name="wi_quality_filter_enabled" default="true"/>
   <arg name="wi_min_arc_cells" default="3"/>
   <arg name="wi_min_support_cells" default="6"/>
@@ -314,6 +316,8 @@
     <param name="room_turn_soft_limit_deg" value="$(arg room_turn_soft_limit_deg)"/>
     <param name="room_turn_straight_score_tolerance" value="$(arg room_turn_straight_score_tolerance)"/>
     <param name="conservative_portal_prefilter_enabled" value="$(arg conservative_portal_prefilter_enabled)"/>
+    <param name="portal_cut_certification_enabled" value="$(arg portal_cut_certification_enabled)"/>
+    <param name="wi_attempt_decoupling_enabled" value="$(arg wi_attempt_decoupling_enabled)"/>
     <param name="wi_quality_filter_enabled" value="$(arg wi_quality_filter_enabled)"/>
     <param name="wi_min_arc_cells" value="$(arg wi_min_arc_cells)"/>
     <param name="wi_min_support_cells" value="$(arg wi_min_support_cells)"/>

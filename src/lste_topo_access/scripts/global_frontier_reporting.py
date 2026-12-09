@@ -813,6 +813,21 @@ class GlobalFrontierReportingMixin:
             },
             "portal_hypotheses": self.portal_hypothesis_report(),
             "portal_authentication": authentication_snapshot,
+            "ablation_switches": {
+                "portal_cut_certification_enabled": bool(
+                    getattr(self, "portal_cut_certification_enabled", True)
+                ),
+                "wi_attempt_decoupling_enabled": bool(
+                    getattr(self, "wi_attempt_decoupling_enabled", True)
+                ),
+                "work_item_closed_on_attempt_failure_count": int(
+                    getattr(
+                        getattr(self, "place_work_items", None),
+                        "closed_on_attempt_failure_count",
+                        0,
+                    )
+                ),
+            },
             "place_navigation_constraint": (None if getattr(self, "place_navigation_constraints", None) is None
                 else self.place_navigation_constraints.last_report),
             "place_scope": {

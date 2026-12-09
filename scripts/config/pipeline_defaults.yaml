@@ -548,6 +548,8 @@ GLOBAL_FRONTIER_ROOM_TURN_STRAIGHT_SCORE_TOLERANCE: 0.25
 # Conservative pre-filter skips already-certified duplicate/parent boundaries
 # before entering them while keeping bypass/cut checks post-entry.
 GLOBAL_FRONTIER_CONSERVATIVE_PORTAL_PREFILTER_ENABLED: true
+GLOBAL_FRONTIER_PORTAL_CUT_CERTIFICATION_ENABLED: true
+GLOBAL_FRONTIER_WI_ATTEMPT_DECOUPLING_ENABLED: true
 GLOBAL_FRONTIER_WI_QUALITY_FILTER_ENABLED: true
 GLOBAL_FRONTIER_WI_MIN_ARC_CELLS: 3
 GLOBAL_FRONTIER_WI_MIN_SUPPORT_CELLS: 6
@@ -801,6 +803,9 @@ TEB_ANGULAR_DEADBAND: 0.02
 MUX_GOVERNOR_DECEL: 1.05
 MUX_GOVERNOR_MIN_GAP: 0.45
 MUX_GOVERNOR_MAX_SPEED: 0.72
+MUX_GOVERNOR_ENABLED: true
+MUX_TARGET_VISUAL_ALIGN_ENABLED: true
+MUX_JUNCTION_SLOWDOWN_ENABLED: true
 # Select exactly one detector profile. This is the only key needed to change
 # detector model:
 #   groundingdino  - original DINO node; two prompt passes; lower FPS.

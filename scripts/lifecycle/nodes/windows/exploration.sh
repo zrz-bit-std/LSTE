@@ -64,6 +64,8 @@ start_exploration_windows() {
       room_turn_soft_limit_deg:=${GLOBAL_FRONTIER_ROOM_TURN_SOFT_LIMIT_DEG:-60.0} \\
       room_turn_straight_score_tolerance:=${GLOBAL_FRONTIER_ROOM_TURN_STRAIGHT_SCORE_TOLERANCE:-0.25} \\
       conservative_portal_prefilter_enabled:=${GLOBAL_FRONTIER_CONSERVATIVE_PORTAL_PREFILTER_ENABLED:-true} \\
+      portal_cut_certification_enabled:=${GLOBAL_FRONTIER_PORTAL_CUT_CERTIFICATION_ENABLED:-${CFG_GLOBAL_FRONTIER_PORTAL_CUT_CERTIFICATION_ENABLED:-true}} \\
+      wi_attempt_decoupling_enabled:=${GLOBAL_FRONTIER_WI_ATTEMPT_DECOUPLING_ENABLED:-${CFG_GLOBAL_FRONTIER_WI_ATTEMPT_DECOUPLING_ENABLED:-true}} \\
       wi_quality_filter_enabled:=${GLOBAL_FRONTIER_WI_QUALITY_FILTER_ENABLED:-true} \\
       wi_min_arc_cells:=${GLOBAL_FRONTIER_WI_MIN_ARC_CELLS:-3} \\
       wi_min_support_cells:=${GLOBAL_FRONTIER_WI_MIN_SUPPORT_CELLS:-6} \\

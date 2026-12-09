@@ -65,6 +65,9 @@ start_teb_navigation_windows() {
       _teb_angular_deadband:=$TEB_ANGULAR_DEADBAND _scan_topic:=/pro3/rlscan \\
       _teb_command_contract_topic:=/lste/cmd_vel/teb_contract \\
       _require_teb_command_contract:=true \\
+      _governor_enabled:=$MUX_GOVERNOR_ENABLED \\
+      _target_visual_align_enabled:=$MUX_TARGET_VISUAL_ALIGN_ENABLED \\
+      _junction_slowdown_enabled:=$MUX_JUNCTION_SLOWDOWN_ENABLED \\
       _governor_decel:=$MUX_GOVERNOR_DECEL _governor_min_gap:=$MUX_GOVERNOR_MIN_GAP \\
       _governor_max_speed:=$MUX_GOVERNOR_MAX_SPEED _odom_topic:=/pro3/wheel_odom"
   tmux_new_window 16 "$WS" "health" \

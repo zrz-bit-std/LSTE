@@ -192,6 +192,12 @@ class GlobalFrontierExplorationConfigurationMixin:
         self.conservative_portal_prefilter_enabled = str(
             gp("~conservative_portal_prefilter_enabled", True)
         ).strip().lower() in ("1", "true", "yes", "on")
+        self.portal_cut_certification_enabled = str(
+            gp("~portal_cut_certification_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.wi_attempt_decoupling_enabled = str(
+            gp("~wi_attempt_decoupling_enabled", True)
+        ).strip().lower() in ("1", "true", "yes", "on")
         self.wi_quality_filter_enabled = str(
             gp("~wi_quality_filter_enabled", True)
         ).strip().lower() in ("1", "true", "yes", "on")

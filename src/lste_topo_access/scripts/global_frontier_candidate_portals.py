@@ -1132,6 +1132,9 @@ class GlobalFrontierCandidatePortalMixin:
                 closed_labels=blocked_labels,
                 window_margin_cells=window_margin_cells,
                 cache=self._portal_transition_certification_cache,
+                cut_certification_enabled=getattr(
+                    self, "portal_cut_certification_enabled", True
+                ),
                 **self._portal_wall_support_kwargs(
                     request.message, request.components,
                 )
