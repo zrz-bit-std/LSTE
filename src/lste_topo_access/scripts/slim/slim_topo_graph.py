@@ -221,6 +221,8 @@ class TopoGraph:
         self._next_portal_id: int = 1
         self._current_scope_mask: Optional[np.ndarray] = None
         self._portal_last_side: Dict[int, float] = {}
+        # Lightweight 2D semantic landmark memory: list of (x, y, polarity +1/-1, weight)
+        self.semantic_landmarks: List[Tuple[float, float, float]] = []
 
     def set_semantics(self, sem: TaskSemantics) -> None:
         self.semantics = sem
@@ -470,7 +472,7 @@ class TopoGraph:
                 if not scope_mask[r, c]:
                     continue
                 cval = float(clr[r, c])
-                if cval < min_clr * 0.78:
+                if cval < max(0.48, min_clr * 0.88):
                     continue
                 xy = grid.cell_to_world(r, c)
                 dist = math.hypot(xy[0] - centroid_xy[0], xy[1] - centroid_xy[1])
@@ -588,3 +590,40 @@ class TopoGraph:
         chosen = cands[0]
         chosen.deferred = False
         return chosen
+
+    def record_semantic_landmark(self, label: str, xy_map: Tuple[float, float]) -> None:
+        if self.semantics is None:
+            return
+        toks = semantic_tokens(label)
+        if not toks:
+            return
+        pol = 0.0
+        if toks & self.semantics.room_terms:
+            pol = 1.0
+        elif any(phrase.issubset(toks) for phrase in self.semantics.negative_phrases):
+            pol = -1.0
+        if pol == 0.0:
+            return
+        # Spatial deduplication within 0.8m of same polarity.
+        for lx, ly, lp in self.semantic_landmarks:
+            if lp == pol and math.hypot(xy_map[0] - lx, xy_map[1] - ly) < 0.80:
+                return
+        self.semantic_landmarks.append((float(xy_map[0]), float(xy_map[1]), pol))
+        if len(self.semantic_landmarks) > 250:
+            self.semantic_landmarks = self.semantic_landmarks[-200:]
+
+    def semantic_field_score(self, xy_map: Tuple[float, float], radius_m: float = 5.5) -> float:
+        if not self.semantic_landmarks:
+            return 0.0
+        pos_s = 0.0
+        neg_s = 0.0
+        for lx, ly, pol in self.semantic_landmarks:
+            d = math.hypot(xy_map[0] - lx, xy_map[1] - ly)
+            if d > radius_m:
+                continue
+            w = math.exp(-0.45 * d)
+            if pol > 0:
+                pos_s += w
+            else:
+                neg_s += w
+        return max(-0.85, min(1.5, 0.85 * math.tanh(pos_s) - 0.75 * math.tanh(neg_s)))

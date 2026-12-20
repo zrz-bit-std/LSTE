@@ -322,6 +322,21 @@ class SlimNavigatorNode:
             cam_pose = self._lookup_pose("map", self.camera_frame or "base_footprint")
             cam_yaw = cam_pose[2] if cam_pose is not None else ryaw
             self.topo.ingest_env_detections([d.label for d in e_dets], (rx, ry), cam_yaw)
+            # Project high-confidence env objects onto 2D map semantic landmark field.
+            for ed in e_dets:
+                if ed.score < 0.28:
+                    continue
+                ray_o = self._project_det_ray_odom(ed, det_stamp)
+                if ray_o is None:
+                    continue
+                om = self._odom_to_map(ray_o[0])
+                tm = self._odom_to_map((ray_o[0][0] + ray_o[1][0], ray_o[0][1] + ray_o[1][1]))
+                if om is None or tm is None:
+                    continue
+                b_ang = math.atan2(tm[1] - om[1], tm[0] - om[0])
+                rng = self._scan_range_at_bearing_map(scan, b_ang)
+                dist = min(4.5, max(1.0, rng)) if rng is not None else 2.8
+                self.topo.record_semantic_landmark(ed.label, (om[0] + dist * math.cos(b_ang), om[1] + dist * math.sin(b_ang)))
             self._publish_referee_scores_and_state(now)
 
         # Drain A6 sidecar events to /lste/goal_arbitration.

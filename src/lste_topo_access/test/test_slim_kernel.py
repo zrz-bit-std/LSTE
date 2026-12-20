@@ -262,10 +262,12 @@ class TestTargetTrackerAndSafetyMux(unittest.TestCase):
         exe = SlimExecutionController(cfg, dispatch_fn=lambda s, c, e: dispatched.append(s), clear_costmaps_fn=lambda: clears.append(1))
         cand = ActionCandidate(2, "local_frontier", (4.0, 0.0), 0.0, 4.0, 0.0, 1.0)
         exe.dispatch(cand, (0.0, 0.0), 0.0, map_epoch=1, now=0.0)
-        self.assertEqual(exe.tick_watchdog((0.0, 0.0), 0.0, 1, now=5.0), "ok")
-        self.assertEqual(exe.tick_watchdog((0.0, 0.0), 0.0, 1, now=8.5), "recovered")
+        self.assertEqual(exe.tick_watchdog((0.0, 0.0), 0.0, 1, now=4.0), "ok")
+        # Tiny in-place oscillation (0.15 rad) must NOT reset stall timer
+        self.assertEqual(exe.tick_watchdog((0.01, 0.0), 0.15, 1, now=4.5), "ok")
+        self.assertEqual(exe.tick_watchdog((0.01, 0.0), 0.15, 1, now=6.0), "recovered")
         self.assertEqual(len(clears), 1)
-        self.assertEqual(exe.tick_watchdog((0.0, 0.0), 0.0, 1, now=17.0), "failed")
+        self.assertEqual(exe.tick_watchdog((0.01, 0.0), 0.15, 1, now=12.0), "failed")
         self.assertIsNone(exe.active)
         self.assertEqual(len(exe.blocked_zones), 1)
 

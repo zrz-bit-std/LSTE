@@ -142,8 +142,10 @@ class SlimExecutionController:
             robot_xy[0] - act.last_progress_xy[0],
             robot_xy[1] - act.last_progress_xy[1],
         )
+        # Only real physical translation (or large >35 deg turn within first 4s) resets watchdog;
+        # prevents TEB in-place oscillation from ever stalling progress detection for 60s.
         turned = abs(angle_delta(robot_yaw, act.last_progress_yaw))
-        if moved >= 0.12 or turned >= 0.12:
+        if moved >= 0.22 or (turned >= 0.65 and (now - act.started_at) <= 4.5):
             act.last_progress_at = now
             act.last_progress_xy = robot_xy
             act.last_progress_yaw = robot_yaw
@@ -153,8 +155,9 @@ class SlimExecutionController:
         if in_terminal_observe and (now - act.last_progress_at) <= 2.5:
             return "ok"
 
+        timeout_s = min(self.cfg.action_progress_timeout_s, 5.5)
         elapsed = now - act.last_progress_at
-        if elapsed < self.cfg.action_progress_timeout_s:
+        if elapsed < timeout_s:
             return "ok"
 
         # First stall: clear local costmaps and re-issue with bumped seq_id.

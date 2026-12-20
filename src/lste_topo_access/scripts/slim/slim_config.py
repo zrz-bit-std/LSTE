@@ -18,7 +18,7 @@ class SlimConfig:
     robot_radius: float = 0.30
     min_obstacle_dist: float = 0.22
     planning_clearance: float = 0.56
-    max_linear_speed: float = 0.50
+    max_linear_speed: float = 0.54
     max_angular_speed: float = 0.80
     brake_decel: float = 0.60
     brake_min_gap: float = 0.45

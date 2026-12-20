@@ -137,7 +137,7 @@ class SlimScheduler:
         now: float,
     ) -> bool:
         return any(
-            exp > now and math.hypot(xy[0] - bxy[0], xy[1] - bxy[1]) <= 0.65
+            exp > now and math.hypot(xy[0] - bxy[0], xy[1] - bxy[1]) <= 0.95
             for bxy, exp in blocked_zones
         )
 
@@ -189,7 +189,7 @@ class SlimScheduler:
                 if portal.src_place_id != cur_place.place_id:
                     continue
                 cand = self._score_portal_candidate(
-                    tier=2, grid=grid, portal=portal, robot_xy=robot_xy,
+                    tier=2, grid=grid, topo=topo, portal=portal, robot_xy=robot_xy,
                     robot_yaw=robot_yaw, blocked_zones=blocked_zones, now=now,
                     exclude_near_xy=exclude_near_xy,
                 )
@@ -212,8 +212,10 @@ class SlimScheduler:
                 plen, ihead = eval_res
                 turn = abs(angle_delta(ihead, robot_yaw))
                 # Strongly reward straight-ahead continuation & larger unknown arc.
-                cost = plen + 1.35 * turn
-                util = (1.0 + 0.15 * min(fr.arc_width_m, 3.0)) / max(0.5, cost)
+                sem_f = topo.semantic_field_score(fr.centroid_xy)
+                sem_mult = max(0.25, 1.0 + 1.8 * sem_f)
+                cost = plen + 1.15 * turn
+                util = sem_mult * (1.0 + 0.18 * min(fr.arc_width_m, 3.0)) / max(0.5, cost)
                 tier2_cands.append(
                     ActionCandidate(
                         tier=2,
@@ -237,7 +239,7 @@ class SlimScheduler:
         tier3_portals: List[ActionCandidate] = []
         for portal in topo.uncrossed_portals(now, include_deferred=False):
             cand = self._score_portal_candidate(
-                tier=3, grid=grid, portal=portal, robot_xy=robot_xy,
+                tier=3, grid=grid, topo=topo, portal=portal, robot_xy=robot_xy,
                 robot_yaw=robot_yaw, blocked_zones=blocked_zones, now=now,
                 exclude_near_xy=exclude_near_xy,
             )
@@ -279,7 +281,7 @@ class SlimScheduler:
         unfrozen = topo.unfreeze_nearest_deferred(robot_xy, now)
         if unfrozen is not None:
             cand = self._score_portal_candidate(
-                tier=3, grid=grid, portal=unfrozen, robot_xy=robot_xy,
+                tier=3, grid=grid, topo=topo, portal=unfrozen, robot_xy=robot_xy,
                 robot_yaw=robot_yaw, blocked_zones=blocked_zones, now=now,
                 exclude_near_xy=None, allow_defer=False,
             )
@@ -299,7 +301,8 @@ class SlimScheduler:
                 continue
             plen, ihead = eval_res
             turn = abs(angle_delta(ihead, robot_yaw))
-            util = 1.0 / max(0.5, plen + 0.7 * turn)
+            sem_f = topo.semantic_field_score(fr.centroid_xy)
+            util = max(0.25, 1.0 + 1.8 * sem_f) / max(0.5, plen + 0.85 * turn)
             cand = ActionCandidate(
                 tier=3,
                 kind="global_frontier",
@@ -318,6 +321,7 @@ class SlimScheduler:
         self,
         tier: int,
         grid: MapGrid,
+        topo: TopoGraph,
         portal: PortalEdge,
         robot_xy: Tuple[float, float],
         robot_yaw: float,
@@ -327,8 +331,10 @@ class SlimScheduler:
         allow_defer: bool = True,
     ) -> Optional[ActionCandidate]:
         goal_xy = portal.entry_goal_xy(margin=0.90)
-        if not grid.is_free_xy(*goal_xy):
+        if not grid.is_free_xy(*goal_xy) or grid.clearance_at_xy(*goal_xy) < 0.42:
             goal_xy = portal.entry_goal_xy(margin=0.65)
+        if grid.clearance_at_xy(*goal_xy) < 0.36:
+            return None
         if math.hypot(goal_xy[0] - robot_xy[0], goal_xy[1] - robot_xy[1]) < 0.72:
             portal.crossed = True
             return None
@@ -348,7 +354,12 @@ class SlimScheduler:
             portal.deferred = True
             return None
         # Semantic utility per unit expected travel+turn time (strong reward for task-relevant rooms).
-        sem_gain = 1.0 + max(0.0, portal.peek_score) * 3.5 + min(0.0, portal.peek_score) * 0.95
+        field_s = topo.semantic_field_score(goal_xy)
+        combined_s = max(-0.95, min(1.5, portal.peek_score + 0.85 * field_s))
+        if allow_defer and turn > math.radians(self.cfg.room_turn_defer_deg) and combined_s < -0.05:
+            portal.deferred = True
+            return None
+        sem_gain = 1.0 + max(0.0, combined_s) * 3.5 + min(0.0, combined_s) * 0.90
         sem_gain = max(0.20, sem_gain)
         est_time = (plen / max(0.2, self.cfg.max_linear_speed)) + 1.6 * (turn / max(0.3, self.cfg.max_angular_speed)) + 1.5
         portal_yaw = math.atan2(portal.geom.normal_xy[1], portal.geom.normal_xy[0])
