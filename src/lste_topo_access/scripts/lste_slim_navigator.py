@@ -410,6 +410,8 @@ class SlimNavigatorNode:
                     self.tracker.parallax_attempts += 1
                     self.executor.clear_active()
                 else:
+                    if self.executor.active.candidate.kind == "portal_expand":
+                        self.topo.mark_portal_arrived(self.executor.active.candidate.portal_id, (rx, ry), now)
                     self.executor.clear_active()
 
         # Dispatch next action immediately when idle.

@@ -185,7 +185,7 @@ class PortalEdge:
             + (xy[1] - self.geom.center_xy[1]) * self.geom.normal_xy[1]
         )
 
-    def entry_goal_xy(self, margin: float = 0.55) -> Tuple[float, float]:
+    def entry_goal_xy(self, margin: float = 0.90) -> Tuple[float, float]:
         return (
             self.geom.center_xy[0] + margin * self.geom.normal_xy[0],
             self.geom.center_xy[1] + margin * self.geom.normal_xy[1],
@@ -302,7 +302,7 @@ class TopoGraph:
                 continue
 
             # Forward crossing: source side (< 0) -> destination side (>= +0.35m).
-            if prev_depth < 0.15 and depth >= 0.35:
+            if prev_depth < 0.15 and depth >= 0.25:
                 if portal.dst_place_id is None:
                     # Loop-closure guard: snap to existing Place if destination anchor matches.
                     existing = self._find_nearby_place(robot_xy, exclude=portal.src_place_id, radius=1.25)
@@ -549,6 +549,35 @@ class TopoGraph:
             e for e in self.portals.values()
             if not e.crossed and e.blocked_until <= now and (include_deferred or not e.deferred)
         ]
+
+    def mark_portal_arrived(self, portal_id: Optional[int], robot_xy: Tuple[float, float], now: float) -> None:
+        if portal_id is None or portal_id not in self.portals:
+            return
+        portal = self.portals[portal_id]
+        if portal.crossed:
+            return
+        portal.crossed = True
+        if portal.dst_place_id is None:
+            existing = self._find_nearby_place(robot_xy, exclude=portal.src_place_id, radius=1.25)
+            if existing is not None:
+                portal.dst_place_id = existing.place_id
+            else:
+                new_place = PlaceNode(
+                    place_id=self._next_place_id,
+                    parent_id=portal.src_place_id,
+                    entry_portal_id=portal.portal_id,
+                    anchor_xy=robot_xy,
+                    labels=Counter(portal.peek_labels),
+                    semantic_score=portal.peek_score,
+                    entered_at=now,
+                )
+                self._next_place_id += 1
+                self.places[new_place.place_id] = new_place
+                portal.dst_place_id = new_place.place_id
+        if portal.dst_place_id is not None and portal.dst_place_id != self.current_place_id:
+            self.current_place_id = portal.dst_place_id
+            if portal.dst_place_id not in self.dfs_stack:
+                self.dfs_stack.append(portal.dst_place_id)
 
     def unfreeze_nearest_deferred(self, robot_xy: Tuple[float, float], now: float) -> Optional[PortalEdge]:
         """D07 recovery in 8 lines: unfreeze nearest deferred portal when all preferred options are spent."""

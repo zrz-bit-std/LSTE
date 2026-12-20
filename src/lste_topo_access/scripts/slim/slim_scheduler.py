@@ -212,7 +212,7 @@ class SlimScheduler:
                 plen, ihead = eval_res
                 turn = abs(angle_delta(ihead, robot_yaw))
                 # Strongly reward straight-ahead continuation & larger unknown arc.
-                cost = plen + 0.85 * turn
+                cost = plen + 1.35 * turn
                 util = (1.0 + 0.15 * min(fr.arc_width_m, 3.0)) / max(0.5, cost)
                 tier2_cands.append(
                     ActionCandidate(
@@ -262,7 +262,7 @@ class SlimScheduler:
                     eval_res = self.validator.evaluate(grid, robot_xy, back_xy, self.cfg.robot_radius, now)
                     if eval_res is not None:
                         plen, ihead = eval_res
-                        if plen >= 0.45:
+                        if plen >= 0.75 and math.hypot(back_xy[0] - robot_xy[0], back_xy[1] - robot_xy[1]) >= 0.72:
                             return ActionCandidate(
                                 tier=3,
                                 kind="dfs_backtrack",
@@ -326,10 +326,15 @@ class SlimScheduler:
         exclude_near_xy: Optional[Tuple[float, float]] = None,
         allow_defer: bool = True,
     ) -> Optional[ActionCandidate]:
-        goal_xy = portal.entry_goal_xy(margin=0.60)
+        goal_xy = portal.entry_goal_xy(margin=0.90)
+        if not grid.is_free_xy(*goal_xy):
+            goal_xy = portal.entry_goal_xy(margin=0.65)
+        if math.hypot(goal_xy[0] - robot_xy[0], goal_xy[1] - robot_xy[1]) < 0.72:
+            portal.crossed = True
+            return None
         if exclude_near_xy is not None and math.hypot(
             goal_xy[0] - exclude_near_xy[0], goal_xy[1] - exclude_near_xy[1]
-        ) < 0.70:
+        ) < 0.75:
             return None
         if self.is_blocked(goal_xy, blocked_zones, now):
             return None
@@ -338,14 +343,14 @@ class SlimScheduler:
             return None
         plen, ihead = eval_res
         turn = abs(angle_delta(ihead, robot_yaw))
-        # Defer sharp side turns (> 60 deg) into negative-semantic peeked rooms (e.g. env04 west / env05 a1).
-        if allow_defer and turn > math.radians(self.cfg.room_turn_defer_deg) and portal.peek_score < -0.10:
+        # Defer sharp side turns (> 60 deg) into any negative-semantic peeked room (e.g. env04 west / env05 a1).
+        if allow_defer and turn > math.radians(self.cfg.room_turn_defer_deg) and portal.peek_score < -0.02:
             portal.deferred = True
             return None
-        # Semantic utility per unit expected travel+turn time (C2-inspired closed form).
-        sem_gain = 1.0 + max(0.0, portal.peek_score) * 2.2 + min(0.0, portal.peek_score) * 0.9
+        # Semantic utility per unit expected travel+turn time (strong reward for task-relevant rooms).
+        sem_gain = 1.0 + max(0.0, portal.peek_score) * 3.5 + min(0.0, portal.peek_score) * 0.95
         sem_gain = max(0.20, sem_gain)
-        est_time = (plen / max(0.2, self.cfg.max_linear_speed)) + (turn / max(0.3, self.cfg.max_angular_speed)) + 1.8
+        est_time = (plen / max(0.2, self.cfg.max_linear_speed)) + 1.6 * (turn / max(0.3, self.cfg.max_angular_speed)) + 1.5
         portal_yaw = math.atan2(portal.geom.normal_xy[1], portal.geom.normal_xy[0])
         return ActionCandidate(
             tier=tier,

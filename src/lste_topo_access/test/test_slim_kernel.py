@@ -270,5 +270,22 @@ class TestTargetTrackerAndSafetyMux(unittest.TestCase):
         self.assertEqual(len(exe.blocked_zones), 1)
 
 
+    def test_near_portal_never_re_dispatches(self):
+        grid = _make_corridor_with_side_room()
+        cfg = SlimConfig()
+        topo = TopoGraph(cfg)
+        from slim.slim_gp_portals import DirectionProposal
+        topo.update(grid, (5.7, 6.0), 0.0, [DirectionProposal(math.pi / 2.0, 0.5, 3.0, 0.1, 8)], now=1.0)
+        portal = next(iter(topo.portals.values()))
+        # Place robot 0.30m from portal entry goal -> scheduler MUST mark crossed & never re-dispatch it!
+        gx, gy = portal.entry_goal_xy(margin=0.90)
+        sched = SlimScheduler(cfg)
+        tracker = TargetTracker(cfg)
+        cand = sched.choose_action(grid, topo, tracker, (gx, gy - 0.30), math.pi / 2.0, [], now=2.0)
+        self.assertTrue(portal.crossed)
+        if cand is not None:
+            self.assertGreaterEqual(math.hypot(cand.goal_xy[0] - gx, cand.goal_xy[1] - (gy - 0.30)), 0.65)
+
+
 if __name__ == "__main__":
     unittest.main()
