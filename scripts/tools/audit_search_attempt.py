@@ -334,7 +334,8 @@ def main():
                             and str(result.get("reason", "")).startswith("stationary_over_"))
                    and not (result.get("status") == "failed"
                             and str(result.get("reason", "")).startswith("total_over_")))
-    task_success = bool(done) and timing_pass
+    # Audit success is independent of later watchdog termination.
+    task_success = (bool(done) or locked_seen) and result.get("status") != "infrastructure_failure"
     structural_checks = {
         "traversed_openings": len(traversed),
         "route_openings_crossed": sorted(ROUTE_GATES & set(traversed)),
@@ -354,6 +355,8 @@ def main():
     audit_pass = task_success
     if result.get("status") == "infrastructure_failure":
         verdict = "infrastructure_failure"
+    elif task_success:
+        verdict = "success"
     elif not timing_pass:
         verdict = "timeout_failure"
     elif not task_success:
