@@ -120,10 +120,10 @@ echo; echo \"[EXIT] pro3 spawn\"; exec bash'"
 # pane so ROS nodes and run_start share the exact same resolved values.
 lste_newgen_exports() {
   local key cfg value fallback
-  for key in LSTE_NEWGEN_A1 LSTE_NEWGEN_A1_LINEAR LSTE_NEWGEN_A1_PHASES LSTE_NEWGEN_A2 LSTE_NEWGEN_A3 LSTE_NEWGEN_A4 LSTE_NEWGEN_A5; do
+  for key in LSTE_NEWGEN_A1 LSTE_NEWGEN_A1_LINEAR LSTE_NEWGEN_A1_PHASES LSTE_NEWGEN_A2 LSTE_NEWGEN_A3 LSTE_NEWGEN_A4 LSTE_NEWGEN_A5 LSTE_NEWGEN_A6 LSTE_NEWGEN_A6_FIND_ONLY; do
     cfg=CFG_$key
     fallback=1
-    if [[ "$key" == LSTE_NEWGEN_A1_PHASES ]]; then fallback=0; fi
+    if [[ "$key" == LSTE_NEWGEN_A1_PHASES || "$key" == LSTE_NEWGEN_A6_FIND_ONLY ]]; then fallback=0; fi
     value="${!key:-${!cfg:-$fallback}}"
     case "${value,,}" in
       1|true|yes|on) value=1 ;;

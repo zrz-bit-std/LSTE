@@ -6,6 +6,7 @@ import math
 import os
 from newgen_successor import Successor
 from newgen_progress import Progress
+from newgen_a6_events import TargetSemanticEventTracker
 from typing import List, Optional, Tuple
 
 import rospy
@@ -41,6 +42,9 @@ def reset_search_monitors(manager):
     manager.certified_portals = set()
     manager.alignment_owner = None
     manager.alignment_deadline = 0.
+    manager.newgen_a6 = os.getenv("LSTE_NEWGEN_A6", "1") == "1"
+    manager.newgen_a6_find_only = os.getenv("LSTE_NEWGEN_A6_FIND_ONLY", "0") == "1"
+    manager.a6_events = TargetSemanticEventTracker()
 
 
 class GoalManagerRuntimeStateMixin:

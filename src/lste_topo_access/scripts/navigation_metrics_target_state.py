@@ -167,3 +167,20 @@ class NavigationMetricsTargetStateMixin:
         self.target_eval_last_unavailable_reason = ""
         self.target_eval_last_unavailable_log_wall = 0.0
         self.target_eval_last_frame_log_wall = 0.0
+        self.target_eval_recent_frames = deque(maxlen=48)
+        self.a6_events_state = {
+            "detected_count": 0,
+            "first_detected_ros": None,
+            "locked_count": 0,
+            "first_locked_ros": None,
+            "verified": False,
+            "verified_count": 0,
+            "first_verified_ros": None,
+            "verified_evidence": None,
+            "verified_sidecar_audit": None,
+            "reached": False,
+            "reached_count": 0,
+            "first_reached_ros": None,
+            "reached_evidence": None,
+            "task_done_without_verified": False,
+        }

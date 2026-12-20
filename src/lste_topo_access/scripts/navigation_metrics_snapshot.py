@@ -405,6 +405,7 @@ class NavigationMetricsSnapshotMixin:
                 self.discontinuity_obstacle_clearance, 4
             ),
             "target_geometric_evaluation": self._target_eval_snapshot_locked(),
+            "a6_target_events": dict(getattr(self, "a6_events_state", {}) or {}),
             "map": self.map_stats,
             "benchmark_coverage": self.benchmark_coverage,
             "benchmark_collision_truth": self.benchmark_collision_truth,

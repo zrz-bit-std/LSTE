@@ -118,6 +118,17 @@ class NavigationMetricsDetectionMixin:
             and best_iou >= self.target_eval_min_match_iou
         )
         depth_confirmed_matched = bool(depth_visible and matched)
+        recent = getattr(self, "target_eval_recent_frames", None)
+        if recent is not None:
+            recent.append({
+                "source_stamp": float(source_stamp),
+                "exposed": bool(exposed),
+                "matched": bool(matched),
+                "best_iou": round(float(best_iou), 4),
+                "depth_state": str(depth_visibility.get("state", "unavailable")),
+                "depth_confirmed_matched": bool(depth_confirmed_matched),
+                "candidate_count": len(target_candidates),
+            })
         episode = self.target_eval_active_episode
         if exposed and episode is not None:
             episode["frames"] += 1

@@ -188,6 +188,11 @@ class NavigationMetricsTargetEvaluationEpisodesMixin:
             "depth_frame_ready": bool(self.target_eval_depth_frames),
             "depth_frames_received": self.target_eval_depth_frames_received,
             "depth_frames_decoded": self.target_eval_depth_frames_decoded,
+            "depth_contract_status": (
+                "disabled"
+                if not self.target_eval_depth_enabled
+                else ("active" if self.target_eval_depth_frames_received > 0 else "no_depth_frames_received")
+            ),
             "depth_decode_failures": self.target_eval_depth_decode_failures,
             "depth_evaluated_frustum_detector_frames": (
                 self.target_eval_depth_evaluated_frames

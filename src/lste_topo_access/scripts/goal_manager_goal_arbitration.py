@@ -405,6 +405,15 @@ class GoalManagerGoalArbitrationMixin:
             if self.target_close_since is not None
             else 0.0,
         )
+        a6 = getattr(self, "a6_events", None)
+        if a6 is not None:
+            a6.maybe_record_reached(
+                self,
+                now,
+                det=det,
+                close_box=(completion_evidence in ("close_box", "terminal_track_continuity")),
+                completion_evidence=completion_evidence,
+            )
         self.pub_task_done.publish(Bool(data=True))
         self.task_done_published = True
 
@@ -611,6 +620,19 @@ class GoalManagerGoalArbitrationMixin:
             return
         if getattr(self, "target_done_policy", "visual_target") == "graph_exploration":
             return
+        a6 = getattr(self, "a6_events", None)
+        if a6 is not None and a6.verified_emitted:
+            from newgen_a6_events import a6_find_only_enabled
+            if a6_find_only_enabled(self) and getattr(self, "target_done_policy", "visual_target") == "visual_target":
+                det = self.target_detection_for_track(getattr(self, "latest_dets", None))
+                if det is not None:
+                    self._complete_target_task(
+                        now,
+                        det,
+                        float(getattr(self, "target_follow_min_score", 0.20) or 0.20),
+                        "found_verified_find_only",
+                    )
+                    return
         if getattr(self, "target_done_policy", "visual_target") == "target_room_entry":
             if self.target_room_entry_completion_ready(now):
                 self._complete_target_room_entry(now)

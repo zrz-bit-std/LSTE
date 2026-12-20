@@ -397,6 +397,7 @@ install(FILES
   scripts/newgen_successor.py
   scripts/newgen_resync.py
   scripts/newgen_progress.py
+  scripts/newgen_a6_events.py
   scripts/goal_manager_target_approach_transaction.py
   scripts/goal_manager_target_viewpoint_attempt_ledger.py
   scripts/goal_manager_target_observation_gate.py

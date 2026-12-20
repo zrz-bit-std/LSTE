@@ -67,6 +67,10 @@ class NavigationMetricsLoggingMixin:
             "target_close_confirmation_started": "close_started_ros",
             "target_close_confirmed": "close_confirmed_ros",
             "target_task_completed": "task_completed_ros",
+            "target_semantic_detected": "a6_detected_ros",
+            "target_semantic_locked": "a6_locked_ros",
+            "found_verified": "a6_verified_ros",
+            "target_semantic_reached": "a6_reached_ros",
         }
         timestamp_field = field_by_event.get(event)
         if timestamp_field is None:
@@ -93,6 +97,10 @@ class NavigationMetricsLoggingMixin:
                 "close_started_ros": None,
                 "close_confirmed_ros": None,
                 "task_completed_ros": None,
+                "a6_detected_ros": None,
+                "a6_locked_ros": None,
+                "a6_verified_ros": None,
+                "a6_reached_ros": None,
             },
         )
         if session[timestamp_field] is None:

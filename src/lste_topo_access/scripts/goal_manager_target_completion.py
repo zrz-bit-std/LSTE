@@ -402,6 +402,9 @@ class GoalManagerTargetCompletionMixin:
         self.target_portfolio_revalidation_requested = False
         self.target_parallax_goal = None
         self.parallax_view = None
+        a6 = getattr(self, "a6_events", None)
+        if a6 is not None:
+            a6.on_track_cleared(preserve_obligation=preserve_obligation)
         self.target_parallax_attempts = 0
         self.target_parallax_completed = False
         self.target_parallax_active_side = ""

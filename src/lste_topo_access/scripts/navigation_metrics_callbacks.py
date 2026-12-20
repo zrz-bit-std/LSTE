@@ -66,6 +66,8 @@ class NavigationMetricsCallbacksMixin:
                 evidence = str(payload.get("completion_evidence", "") or "").strip()
                 if evidence:
                     self.task_done_completion_evidence = evidence
+            elif event == "target_close_confirmed" and not self.task_done_completion_evidence:
+                self.task_done_completion_evidence = "close_box"
             if event == "target_follow_confirmed":
                 if self.target_follow_confirmed_ros is None:
                     self.target_follow_confirmed_ros = rospy.Time.now().to_sec()
@@ -108,6 +110,13 @@ class NavigationMetricsCallbacksMixin:
                 self.target_route_accepts += 1
             elif event == "target_route_rejected":
                 self.target_route_rejections += 1
+            elif event in (
+                "target_semantic_detected",
+                "target_semantic_locked",
+                "found_verified",
+                "target_semantic_reached",
+            ):
+                self._record_a6_event_locked(event, payload)
             elif event == "target_route_deferred":
                 self.target_route_deferrals += 1
             elif event == "target_route_held":
@@ -132,6 +141,115 @@ class NavigationMetricsCallbacksMixin:
             self._write("INFO" if event != "target_route_rejected" else "WARN",
                         "goal_arbitration", goal_event=event, **record)
 
+
+    def _audit_found_verified_sidecar_locked(self, payload):
+        """Cross-check found_verified against Gazebo evaluator without affecting control."""
+        if not getattr(self, "target_eval_enabled", False):
+            return {"truth_match": "evaluator_disabled", "depth_status": "evaluator_disabled"}
+        img_stamp = payload.get("image_stamp")
+        recent = list(getattr(self, "target_eval_recent_frames", ()) or ())
+        window = []
+        for frame in recent:
+            if img_stamp is None:
+                window.append(frame)
+            else:
+                try:
+                    if abs(float(frame["source_stamp"]) - float(img_stamp)) <= 2.0:
+                        window.append(frame)
+                except (TypeError, ValueError):
+                    pass
+        if not window:
+            truth_match = "unavailable"
+            max_iou = None
+        elif any(f.get("matched") for f in window):
+            truth_match = "matched"
+            max_iou = round(max(float(f.get("best_iou", 0.0)) for f in window), 4)
+        else:
+            truth_match = "unmatched"
+            max_iou = round(max(float(f.get("best_iou", 0.0)) for f in window), 4)
+        if not getattr(self, "target_eval_depth_enabled", False):
+            depth_status = "depth_disabled"
+        elif int(getattr(self, "target_eval_depth_frames_received", 0) or 0) == 0:
+            depth_status = "no_depth_frames_received"
+        elif any(f.get("depth_confirmed_matched") for f in window):
+            depth_status = "depth_confirmed"
+        elif any(f.get("depth_state") == "occluded" for f in window):
+            depth_status = "depth_occluded"
+        else:
+            depth_status = "depth_unconfirmed"
+        return {
+            "truth_match": truth_match,
+            "max_iou": max_iou,
+            "window_frames": len(window),
+            "depth_status": depth_status,
+            "depth_frames_received": int(getattr(self, "target_eval_depth_frames_received", 0) or 0),
+        }
+
+    def _record_a6_event_locked(self, event, payload):
+        state = getattr(self, "a6_events_state", None)
+        if not isinstance(state, dict):
+            return
+        now_ros = rospy.Time.now().to_sec()
+        latency = round(now_ros - self.start_ros, 3)
+        if event == "target_semantic_detected":
+            state["detected_count"] += 1
+            if state["first_detected_ros"] is None:
+                state["first_detected_ros"] = round(now_ros, 3)
+        elif event == "target_semantic_locked":
+            state["locked_count"] += 1
+            if state["first_locked_ros"] is None:
+                state["first_locked_ros"] = round(now_ros, 3)
+        elif event == "found_verified":
+            state["verified_count"] += 1
+            state["verified"] = True
+            if state["first_verified_ros"] is None:
+                state["first_verified_ros"] = round(now_ros, 3)
+            audit = self._audit_found_verified_sidecar_locked(payload)
+            state["verified_evidence"] = {
+                "target_track_id": payload.get("target_track_id"),
+                "label": payload.get("label"),
+                "basis": payload.get("basis"),
+                "image_stamp": payload.get("image_stamp"),
+                "pose": payload.get("pose"),
+                "independent_frames": payload.get("independent_frames"),
+            }
+            state["verified_sidecar_audit"] = audit
+            self._write(
+                "INFO",
+                "found_verified",
+                latency_seconds=latency,
+                target_track_id=payload.get("target_track_id"),
+                label=payload.get("label"),
+                basis=payload.get("basis"),
+                image_stamp=payload.get("image_stamp"),
+                pose=payload.get("pose"),
+                independent_frames=payload.get("independent_frames"),
+                geometry=payload.get("geometry"),
+                depth=payload.get("depth"),
+                sidecar_audit=audit,
+            )
+        elif event == "target_semantic_reached":
+            state["reached_count"] += 1
+            state["reached"] = True
+            if state["first_reached_ros"] is None:
+                state["first_reached_ros"] = round(now_ros, 3)
+            state["reached_evidence"] = {
+                "target_track_id": payload.get("target_track_id"),
+                "verified_basis": payload.get("verified_basis"),
+                "image_stamp": payload.get("image_stamp"),
+                "pose": payload.get("pose"),
+                "completion_evidence": payload.get("completion_evidence"),
+            }
+            self._write(
+                "INFO",
+                "target_semantic_reached",
+                latency_seconds=latency,
+                target_track_id=payload.get("target_track_id"),
+                verified_basis=payload.get("verified_basis"),
+                image_stamp=payload.get("image_stamp"),
+                pose=payload.get("pose"),
+                completion_evidence=payload.get("completion_evidence"),
+            )
 
     def on_perception_decision(self, message):
         """Persist detector-side acceptance/rejection evidence in this run log."""
@@ -172,6 +290,9 @@ class NavigationMetricsCallbacksMixin:
                     # reaches its terminal state. Preserve that raw evidence,
                     # while writing one immutable benchmark boundary so idle
                     # time cannot dilute rates in offline comparisons.
+                    a6_state = getattr(self, "a6_events_state", None)
+                    if isinstance(a6_state, dict):
+                        a6_state["task_done_without_verified"] = not bool(a6_state.get("verified"))
                     completion_snapshot = {
                         "schema_version": 1,
                         "boundary": "task_done_callback",
@@ -186,6 +307,8 @@ class NavigationMetricsCallbacksMixin:
                         "task_completed",
                         latency_seconds=round(self.task_done_ros - self.start_ros, 3),
                         completion_evidence=self.task_done_completion_evidence,
+                        a6_verified=bool(a6_state.get("verified")) if isinstance(a6_state, dict) else False,
+                        a6_reached=bool(a6_state.get("reached")) if isinstance(a6_state, dict) else False,
                         task_done_policy=(
                             (self.run_context.get("target_thresholds") or {}).get(
                                 "done_policy"

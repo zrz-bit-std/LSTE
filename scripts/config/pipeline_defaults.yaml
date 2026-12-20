@@ -18,6 +18,9 @@ LSTE_NEWGEN_A2: 1
 LSTE_NEWGEN_A3: 1
 LSTE_NEWGEN_A4: 1
 LSTE_NEWGEN_A5: 1
+# A6 sidecar semantic events (DETECTED/LOCKED/VERIFIED/REACHED); never alters task_done unless FIND_ONLY=1.
+LSTE_NEWGEN_A6: 1
+LSTE_NEWGEN_A6_FIND_ONLY: 0
 
 # Initial Pro3 pose when its model is spawned. X/Y/Z use Gazebo world metres;
 # YAW is radians, counter-clockwise about +Z. The default yaw (+pi/2) makes the

@@ -52,6 +52,9 @@ class GoalManagerInputCallbacksMixin:
         if self.current_state == STATE_LOCKED:
             if self.locked_enter_time is None:
                 self.locked_enter_time = now
+            a6 = getattr(self, "a6_events", None)
+            if a6 is not None:
+                a6.on_locked(self, source="state_locked", now=now)
         else:
             self.locked_enter_time = None
             if self.target_done_require_locked:
