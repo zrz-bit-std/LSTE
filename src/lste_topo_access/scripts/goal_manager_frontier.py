@@ -485,6 +485,17 @@ class GoalManagerFrontierMixin:
             return
         event = str(payload.get("event", "")).strip()
         route_kind = str(payload.get("route_kind", "")).strip().lower()
+        if hasattr(self, "successor"):
+            self.successor.observe_frontier(payload)
+            if isinstance(payload.get("portal_transaction"), dict):
+                self.portal_proof = payload["portal_transaction"]
+            for item in payload.get("work_items") or ():
+                if isinstance(item, dict) and item.get("state") == "resolved":
+                    self.resolved_places.add((item.get("place_id"), item.get("id")))
+            portal = payload.get("portal_hypotheses") or {}
+            for item in portal.get("records") or ():
+                if item.get("crossing_count", 0) and item.get("destination_place_id"):
+                    self.certified_portals.add(item["destination_place_id"])
         # Status messages are an audit stream. A WorkItem event can report
         # its mission kind after an execution command arrived on a different
         # ROS connection, so only route_command may update the live phase.

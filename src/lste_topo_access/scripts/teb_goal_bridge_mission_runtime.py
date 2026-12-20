@@ -6,6 +6,7 @@ from types import MappingProxyType
 import rospy
 
 from clock_provider import now_for
+from newgen_progress import bridge_progress
 from lifecycle_manager import EventType
 
 
@@ -32,6 +33,11 @@ class TebGoalBridgeMissionRuntimeMixin:
                 )
             if self._is_active_mode():
                 if self.persistent_execution:
+                    resync = getattr(self, "resync", None)
+                    if resync and resync.tick(self, rospy.get_time()):
+                        return
+                    if hasattr(self, "motion_progress") and bridge_progress(self, rospy.get_time()):
+                        return
                     # Persistent execution has one long-lived action client,
                     # so it must still run the same health FSM as endpoint
                     # execution. Otherwise an invalidated TEB feedback stream
@@ -63,6 +69,9 @@ class TebGoalBridgeMissionRuntimeMixin:
                     self._canonical_lifecycle_transaction_id()
                 ),
                 "route_id": int(self.latest_route_id),
+                "route_ownership": getattr(self, "latest_route_ownership", "graph"),
+                "work_item_id": getattr(self, "latest_work_item_id", None),
+                "attempt_id": getattr(self, "latest_attempt_id", None),
                 "graph_transaction_id": int(
                     getattr(self, "latest_graph_transaction_id", 0) or 0
                 ),

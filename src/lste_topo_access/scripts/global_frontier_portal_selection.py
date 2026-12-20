@@ -1,6 +1,7 @@
 """Explicit portal action selection for the online place graph."""
 
 import math
+import os
 
 from clock_provider import now_for
 from global_frontier_portal_admission import GlobalFrontierPortalAdmissionMixin
@@ -575,7 +576,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
     def _retire_negative_room_entry(
         self, record, portal_id, room_score, now,
         justified_by_portal_id=None, justified_by_place_id=None,
-        justified_by_score=None,
+        justified_by_score=None, straight_only=False,
     ):
         """Retire a doorway that was inspected and still looks negative.
 
@@ -605,6 +606,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         record["exploration_suppressed"] = True
         record["policy_skip_reason"] = "negative_room_turn"
         record["policy_skip_ros"] = float(now)
+        record["policy_straight_only"] = bool(straight_only)
         record.setdefault("policy_restore_count", 0)
         for key, value in (
             ("retired_by_portal_id", justified_by_portal_id),
@@ -642,6 +644,8 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                     None if retired is None else retired.get("id")
                 ),
                 reason="negative_room_turn",
+                straight_only=bool(straight_only),
+                retired_by_place_id=record.get("retired_by_place_id"),
             )
         return retired
 
@@ -733,6 +737,14 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         exactly the decoy case: the room was worth visiting, but it did not
         contain the task target.
         """
+        # A straight corridor can justify a turn deferral without a
+        # positive-scoring Place. Once local work and alternative portals
+        # are exhausted, there is then no preferred Place to wait for.
+        if (record.get("policy_straight_only") and
+                record.get("retired_by_place_id") is None and
+                record.get("gp_authentication_state") == "completed" and
+                os.getenv("LSTE_NEWGEN_A3", "1") == "1"):
+            return self._place_region_is_covered(record["source_place_id"])
         try:
             justified_place = int(record.get("retired_by_place_id"))
         except (TypeError, ValueError):
@@ -830,6 +842,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         if now is None:
             now = now_for(self)
         now = float(now)
+        straight = live.get("policy_straight_only", False)
         entry_id = ensure(
             portal_id, source_place_id, gate_xy, priority, score, now,
         )
@@ -838,7 +851,8 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         reopen = getattr(work, "reopen_portal_entry", None)
         if callable(reopen):
             reopened = reopen(
-                portal_id, now, "policy_restored_after_decoy_completion")
+                portal_id, now, "policy_restored_after_straight_exhaustion"
+                if straight else "policy_restored_after_decoy_completion")
             if reopened is not None:
                 entry_id = reopened
         live["exploration_suppressed"] = False
@@ -846,7 +860,8 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
         live["navigation_deferred_reason"] = ""
         live["navigation_deferred_until_epoch"] = None
         live["policy_restored_ros"] = now
-        live["policy_restore_reason"] = "exhausted_after_decoy_completion"
+        live["policy_restore_reason"] = (
+            "exhausted_straight_alternative" if straight else "exhausted_after_decoy_completion")
         try:
             live["policy_restore_count"] = int(
                 live.get("policy_restore_count", 0) or 0) + 1
@@ -866,7 +881,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                 gate=[round(gate_xy[0], 3), round(gate_xy[1], 3)],
                 work_item_id=int(entry_id),
                 restore_count=int(live["policy_restore_count"]),
-                reason="exhausted_after_decoy_completion",
+                reason=live["policy_restore_reason"],
             )
         return True
 
@@ -1488,6 +1503,14 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                         or (float(room_score) - float(straight_score)) < straight_tolerance
                     )
                 )
+                # A previously restored last option already spent its
+                # deferral. An unscored straight projection must not
+                # suppress the same certified doorway a second time.
+                if (straight_justifies_skip and hypothesis_key is not None
+                        and ledger is not None and record.get("policy_straight_only")
+                        and record.get("policy_restore_count")
+                        and os.getenv("LSTE_NEWGEN_A3", "1") == "1"):
+                    straight_justifies_skip = False
                 if straight_justifies_skip or positive_available:
                     # Going straight needs no evidence; turning into a room
                     # does, but only while the corridor ahead is still usable.
@@ -1504,6 +1527,7 @@ class GlobalFrontierPortalSelectionMixin(GlobalFrontierPortalAdmissionMixin):
                         justified_by_portal_id=positive_portal_id,
                         justified_by_place_id=positive_place_id,
                         justified_by_score=positive_score,
+                        straight_only=straight_justifies_skip and not positive_available,
                     )
                     continue
                 # Every candidate needs a large turn, so refusing this one

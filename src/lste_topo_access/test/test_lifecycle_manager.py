@@ -294,6 +294,28 @@ class LifecycleManagerTest(unittest.TestCase):
         self.assertEqual(result.processed, 1)
         self.assertEqual(observed[-1].payload, ("resync", None))
 
+    def test_costmap_partial_updates_preserve_full_across_transactions(self):
+        for events, expected in [
+            ([("full", 1), ("delta", 2)], [("full", 1), ("delta", 2)]),
+            ([("full", 1), ("delta", 2), ("full", 3)], [("full", 3)]),
+            ([("delta", 1), ("full", 2), ("delta", 3)], [("full", 2), ("delta", 3)]),
+            ([("delta", 1), ("full", 2), ("delta", 3), ("delta", 4)],
+             [("full", 2), ("resync", None)]),
+        ]:
+            with self.subTest(events=events):
+                received = []
+                manager = LifecycleManager(event_handler=received.append, max_inbox_size=8)
+                manager.begin_transaction()
+                for payload in events:
+                    self.assertTrue(manager.enqueue_type(EventType.COSTMAP_UPDATED, payload))
+                tx = manager.begin_transaction()
+                self.assertLessEqual(manager.inbox.qsize(), 2)
+                manager.tick(now=9., max_events=1)
+                manager.tick(now=10.)
+                self.assertEqual([event.payload for event in received], expected)
+                self.assertTrue(all(event.transaction_id == tx for event in received))
+                self.assertTrue(manager.inbox.empty())
+
     def test_tick_budget_leaves_remaining_events_for_a_later_tick(self):
         manager = LifecycleManager(max_inbox_size=32, max_events_per_tick=3)
         transaction_id = manager.begin_transaction()

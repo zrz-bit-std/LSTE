@@ -8,6 +8,7 @@ import sys
 import threading
 from types import MappingProxyType, SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -106,7 +107,24 @@ ACTION_TERMINAL_MIXIN = load_class(
 )
 
 
+TEB_RUNTIME_MIXIN = load_class(
+    SCRIPTS / "teb_goal_bridge_teb_runtime.py",
+    "TebGoalBridgeTebRuntimeMixin",
+    {"copy": copy, "now_for": lambda _owner: 100.0},
+)
+
+
+HEALTH_MIXIN = load_class(
+    SCRIPTS / "teb_goal_bridge_action_health.py",
+    "TebGoalBridgeActionHealthMixin",
+    {"copy": copy, "now_for": lambda _owner: 100.0, "GoalStatus": GoalStatusStub,
+     "rospy": Mock()},
+)
+
+
 class ContractBridge(
+    HEALTH_MIXIN,
+    TEB_RUNTIME_MIXIN,
     ACTION_TERMINAL_MIXIN,
     ACTION_CLIENT_MIXIN,
     TebGoalBridgeRouteMonitoringMixin,
@@ -179,6 +197,9 @@ class ContractBridge(
                 orientation=SimpleNamespace(z=0.0, w=1.0),
             ),
         )
+
+    def _canonical_lifecycle_transaction_id(self):
+        return 9001
 
     def _clear_failed_route_lease_locked(self):
         pass

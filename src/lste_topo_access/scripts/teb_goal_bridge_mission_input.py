@@ -113,6 +113,23 @@ class TebGoalBridgeMissionInputMixin:
                     incoming_track = str(
                         payload.get("target_track_id", "") or ""
                     ).strip()
+                    # A release is its own request, not a status report on
+                    # the retired action. Echo its lifecycle even when the
+                    # last dispatch still owns the status default fields.
+                    release = dict(transaction_id=transaction_id,
+                                   lifecycle_transaction_id=lifecycle_transaction_id,
+                                   target_epoch=target_epoch, target_track_id=incoming_track,
+                                   controller_lease="released",
+                                   reason=str(payload.get("reason", "target_terminal_observation")))
+                    if transaction_id == self.latest_goal_transaction_id:
+                        if (not self.action_active and self.latest_goal is None
+                                and self.latest_intent_source == "target_terminal_observation"
+                                and incoming_track == self.latest_target_track_id
+                                and target_epoch == self.latest_target_epoch
+                                and lifecycle_transaction_id == self.latest_lifecycle_transaction_id):
+                            self.publish_bridge_status("target_terminal_observation_released",
+                                                       replayed=True, **release)
+                        return
                     if (
                         transaction_id > 0
                         and tombstone_transaction > 0
@@ -159,7 +176,16 @@ class TebGoalBridgeMissionInputMixin:
                         )
                         return
                     if self.action_active:
+                        active_track = getattr(self, "active_target_track_id", "")
+                        if active_track and incoming_track and incoming_track != active_track:
+                            self.publish_bridge_status("target_terminal_observation_ignored",
+                                                       reason="active_track_changed")
+                            return
                         self.cancel_locked("target_terminal_observation")
+                        if self.action_active:
+                            self.publish_bridge_status("target_terminal_observation_ignored",
+                                                       reason="release_unconfirmed")
+                            return
                     self._clear_persistent_target_request_locked(
                         "target_terminal_observation", force=True
                     )
@@ -198,6 +224,7 @@ class TebGoalBridgeMissionInputMixin:
                     )
                     self.publish_bridge_status(
                         "target_terminal_observation_started",
+                        lifecycle_transaction_id=lifecycle_transaction_id,
                         transaction_id=transaction_id,
                         target_epoch=target_epoch,
                         target_track_id=self.latest_target_track_id,
@@ -212,16 +239,7 @@ class TebGoalBridgeMissionInputMixin:
                     # cleared its persistent target request above, so the
                     # mission layer may now publish a successor transaction.
                     self.publish_bridge_status(
-                        "target_terminal_observation_released",
-                        transaction_id=transaction_id,
-                        target_epoch=target_epoch,
-                        target_track_id=self.latest_target_track_id,
-                        controller_lease="released",
-                        reason=str(
-                            payload.get(
-                                "reason", "target_terminal_observation"
-                            )
-                        ),
+                        "target_terminal_observation_released", **release,
                     )
                 return
             return
@@ -321,6 +339,11 @@ class TebGoalBridgeMissionInputMixin:
                 normalized_goal_context["graph_transaction_id"] = (
                     graph_transaction_id
                 )
+            if (payload.get("status_query") and transaction_id > 0
+                    and transaction_id == self.latest_goal_transaction_id):
+                self.publish_bridge_status("mission_goal_ack_replayed",
+                                           transaction_id=transaction_id)
+                return
             # Target and frontier transactions share the wire field for
             # backwards compatibility, but they are different ownership
             # domains. A failed target may deliberately use a newer semantic

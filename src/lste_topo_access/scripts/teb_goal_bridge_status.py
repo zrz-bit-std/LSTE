@@ -246,6 +246,9 @@ class TebGoalBridgeStatusMixin:
                 getattr(self, "latest_graph_obligation_kind", "") or ""
             ),
             "active_route_id": int(self.active_route_id),
+            "active_route_ownership": (action_contract or {}).get("route_ownership", "graph"),
+            "active_work_item_id": (action_contract or {}).get("work_item_id"),
+            "active_attempt_id": (action_contract or {}).get("attempt_id"),
             "latest_route_id": int(self.latest_route_id),
             "active_action_generation": int(
                 action_contract.get("generation", 0)

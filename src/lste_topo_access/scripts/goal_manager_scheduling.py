@@ -3,6 +3,7 @@
 """Periodic goal arbitration and state-to-mode scheduling for GoalManager."""
 
 import math
+from newgen_progress import mission_progress
 import copy
 from typing import Optional
 
@@ -22,6 +23,13 @@ from goal_manager_target_utils import wrap_angle
 class GoalManagerSchedulingMixin:
     def on_timer(self, _event):
         now = rospy.Time.now().to_sec()
+        successor = getattr(self, "successor", None)
+        if successor and successor.guard:
+            if not self.target_terminal_observation_bridge_ready():
+                self.maybe_publish_task_done(now)
+                return
+            successor.guard = False
+            self.set_navigation_hold(False, "controller_release_confirmed")
         if self.navigation_hold_active:
             loss_certified = getattr(
                 self, "target_observation_loss_certified", None
@@ -100,6 +108,10 @@ class GoalManagerSchedulingMixin:
             return
         if self.latest_pose is None:
             return
+
+        if successor:
+            successor.tick(self, now)
+            mission_progress(self, now)
 
         # With online global coverage enabled, wait for the first map-connected
         # frontier rather than moving an arbitrary 10 m from the spawn pose.

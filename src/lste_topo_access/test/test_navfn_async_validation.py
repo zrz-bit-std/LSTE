@@ -269,6 +269,33 @@ class NavfnAsyncValidationTest(unittest.TestCase):
 
         self.assertIn("navfn_validation_completed", requested)
 
+    def test_replan_while_navfn_result_is_queued(self):
+        # 20261220_031051: same return endpoint, new transaction. The inbox
+        # accepted completion just before the replan, then discarded it as stale.
+        x = _SlowNavfnExplorer()
+        completed = []
+        x.lifecycle_manager = SimpleNamespace(current_transaction_id=7)
+        x.lifecycle_transaction_id = lambda: x.lifecycle_manager.current_transaction_id
+        def enqueue(_event, message, transaction_id):
+            completed.append(message)
+            return True
+        x.lifecycle_manager.enqueue_type = enqueue
+        args = ((9.925, -6.526), (11.95, -6.65), "map")
+        self.assertIsNone(x.navfn_goal_reachable(*args))
+        x._navfn_validation_queue.join()
+        self.assertEqual(len(completed), 1)
+        x.lifecycle_manager.current_transaction_id = 8
+        self.assertIsNone(x.navfn_goal_reachable(*args))
+        x._navfn_validation_queue.join()
+        self.assertEqual(len(completed), 2)
+        old, fresh = completed
+        x._store_navfn_validation_result(**old)
+        self.assertIn(fresh["key"], x._navfn_validation_pending)
+        self.assertFalse(x._navfn_validation_results)
+        x._store_navfn_validation_result(**fresh)
+        self.assertFalse(x.navfn_goal_reachable(*args))
+        self.assertEqual(x.calls, 2)
+
     def test_rejected_lifecycle_result_does_not_strand_pending_identity(self):
         """A full lifecycle inbox must allow a Navfn identity to retry."""
         explorer = _SlowNavfnExplorer()

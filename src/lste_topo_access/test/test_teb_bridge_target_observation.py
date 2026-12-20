@@ -146,6 +146,22 @@ class TargetObservationBridgeTest(unittest.TestCase):
             "released",
         )
 
+    def test_042044_release_echoes_request_not_retired_action(self):
+        bridge = TargetObservationBridgeFixture()
+        bridge.latest_goal_transaction_id = 30
+        bridge.active_action_contract = dict(generation=53, lifecycle_transaction_id=901)
+        command = dict(event="target_terminal_observation", transaction_id=31,
+                       target_epoch=1, target_track_id="yellow_cup:yellow cup:1",
+                       lifecycle_transaction_id=902, reason="parallax_observation_gap")
+        for query in (False, True):
+            bridge.on_goal_command(SimpleNamespace(data=json.dumps(dict(command, status_query=query))))
+            event, fields = bridge.statuses[-1]
+            self.assertEqual(event, "target_terminal_observation_released")
+            self.assertEqual(fields["lifecycle_transaction_id"], 902)
+            self.assertEqual(fields["transaction_id"], 31)
+        self.assertEqual(bridge.cancel_calls, ["target_terminal_observation"])
+        self.assertEqual(len(bridge.clear_calls), 1)
+
     def test_frontier_cannot_overwrite_active_target_transaction(self):
         bridge = TargetObservationBridgeFixture()
         bridge.on_goal_command(
@@ -157,6 +173,9 @@ class TargetObservationBridgeTest(unittest.TestCase):
                         "priority": 0,
                         "source": "global_slam_frontier",
                         "route_id": 12,
+                        "map_epoch": 3,
+                        "lifecycle_transaction_id": 9001,
+                        "route_ownership": "observation",
                         "route_kind": "frontier_endpoint",
                         "goal": [4.0, 5.0],
                     }
@@ -193,6 +212,9 @@ class TargetObservationBridgeTest(unittest.TestCase):
                         "priority": 0,
                         "source": "global_slam_frontier",
                         "route_id": 12,
+                        "map_epoch": 3,
+                        "lifecycle_transaction_id": 9001,
+                        "route_ownership": "observation",
                         "route_kind": "frontier_endpoint",
                         "goal": [4.0, 5.0],
                     }

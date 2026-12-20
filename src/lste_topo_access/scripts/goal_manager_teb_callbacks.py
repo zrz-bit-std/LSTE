@@ -5,6 +5,7 @@
 import copy
 import json
 import math
+import newgen_parallax
 
 import rospy
 from geometry_msgs.msg import PoseStamped
@@ -78,26 +79,37 @@ class GoalManagerTebCallbacksMixin:
             return
         if not isinstance(payload, dict):
             return
+        release = payload.get("event") == "target_terminal_observation_released"
+        if release:
+            try:
+                transaction_id = int(payload.get("transaction_id") or 0)
+            except (TypeError, ValueError, OverflowError):
+                return
+            pending = getattr(self, "target_terminal_observation_pending_transaction", 0)
+            intent = getattr(self, "release_intent", None)
+            # Ignore late, duplicate and cross-track ACKs before updating any
+            # cached state. The old action generation may already be gone.
+            if (transaction_id <= 0 or transaction_id != pending
+                    or transaction_id == self.target_terminal_observation_ack_transaction
+                    or payload.get("active") or payload.get("controller_lease") != "released"):
+                return
+            if intent and any(payload.get(k) != intent[k] for k in (
+                    "target_track_id", "target_epoch", "lifecycle_transaction_id")):
+                return
+        if hasattr(self, "successor"):
+            if (not release and payload.get("active") and
+                    int(payload.get("active_action_generation") or 0) <
+                    int(self.successor.bridge.get("active_action_generation") or 0)):
+                return
+            self.successor.bridge = payload
         bridge_identity = self._bridge_status_identity(payload)
         self.bridge_action_identity = bridge_identity
-        self.bridge_action_generation = int(
-            bridge_identity["action_generation"]
-        )
-        if str(payload.get("event", "")).strip() != (
-            "target_terminal_observation_released"
-        ):
-            return
-        try:
-            transaction_id = int(payload.get("transaction_id", 0) or 0)
-        except (TypeError, ValueError):
-            return
-        pending = int(
-            getattr(self, "target_terminal_observation_pending_transaction", 0)
-            or 0
-        )
-        if transaction_id <= 0 or pending <= 0 or transaction_id != pending:
+        self.bridge_action_generation = int(bridge_identity["action_generation"])
+        if not release:
             return
         self.target_terminal_observation_ack_transaction = transaction_id
+        if getattr(self, "newgen_a2", False):
+            newgen_parallax.finish_view(self)
         self.next_update_time = 0.0
         self.publish_goal_arbitration(
             "target_terminal_observation_bridge_released",
@@ -125,6 +137,11 @@ class GoalManagerTebCallbacksMixin:
         if self.controller_mode != "teb" or self.last_goal is None:
             return
         if self.last_goal_source.startswith("target_"):
+            if getattr(self, "newgen_a2", False) and self.last_goal_source == "target_parallax":
+                if newgen_parallax.matches_view(
+                        self, (msg.pose.position.x, msg.pose.position.y), msg.header.frame_id):
+                    newgen_parallax.exit_view(self, rospy.get_time(), terminal=True)
+                return
             if (
                 self.last_goal_source == "target_parallax"
                 and not getattr(self, "target_follow_confirmed", False)
@@ -411,6 +428,11 @@ class GoalManagerTebCallbacksMixin:
         except (TypeError, ValueError, json.JSONDecodeError):
             return
         if not isinstance(payload, dict) or self.controller_mode != "teb":
+            return
+        if getattr(self, "newgen_a2", False) and self.last_goal_source == "target_parallax":
+            if newgen_parallax.matches_view(
+                    self, payload.get("goal"), payload.get("goal_frame"), payload):
+                newgen_parallax.exit_view(self, rospy.get_time(), failure="controller_failure")
             return
         failure_status = str(payload.get("status", "")).strip().upper()
         failure_reason = str(

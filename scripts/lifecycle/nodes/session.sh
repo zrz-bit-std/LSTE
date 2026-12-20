@@ -116,11 +116,30 @@ echo; echo \"[EXIT] pro3 spawn\"; exec bash'"
   fi
 }
 
+# tmux may predate the overlay. Forward only normalized switches into each
+# pane so ROS nodes and run_start share the exact same resolved values.
+lste_newgen_exports() {
+  local key cfg value fallback
+  for key in LSTE_NEWGEN_A1 LSTE_NEWGEN_A1_LINEAR LSTE_NEWGEN_A1_PHASES LSTE_NEWGEN_A2 LSTE_NEWGEN_A3 LSTE_NEWGEN_A4 LSTE_NEWGEN_A5; do
+    cfg=CFG_$key
+    fallback=1
+    if [[ "$key" == LSTE_NEWGEN_A1_PHASES ]]; then fallback=0; fi
+    value="${!key:-${!cfg:-$fallback}}"
+    case "${value,,}" in
+      1|true|yes|on) value=1 ;;
+      0|false|no|off) value=0 ;;
+      *) echo "Invalid $key setting in pipeline configuration" >&2; return 1 ;;
+    esac
+    printf ' %s=%s' "$key" "$value"
+  done
+}
+LSTE_NEWGEN_EXPORTS=$(lste_newgen_exports) || exit 1
+
 tmux_new_window() {
   local index="$1"
   local dir="$2"
   local title="$3"
-  local cmd="$4"
+  local cmd="export$LSTE_NEWGEN_EXPORTS; $4"
   tmux new-window -t "=$SESSION:$index" -n "$title" -c "$dir" \
     "bash -lc 'WS=\"$WS\"; source \"$WS/scripts/config/pipeline_env.sh\"; set -e; $cmd'; echo; echo '[EXIT] $title'; exec bash"
   echo "[nodes] Started window $index ($title)"

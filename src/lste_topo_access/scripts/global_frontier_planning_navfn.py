@@ -1,6 +1,7 @@
 """Navfn startup readiness and exact endpoint validation for frontiers."""
 
 import math
+import os
 import queue
 import threading
 
@@ -38,6 +39,8 @@ class GlobalFrontierPlanningNavfnMixin:
         self._navfn_validation_queue = queue.Queue(
             maxsize=self._NAVFN_QUEUE_LIMIT
         )
+        self._navfn_validation_transaction = None
+        self._isolate_validation = os.getenv("LSTE_NEWGEN_A3", "1") == "1"
         self._navfn_validation_pending = set()
         self._navfn_validation_results = {}
         self._navfn_validation_worker = threading.Thread(
@@ -350,8 +353,12 @@ class GlobalFrontierPlanningNavfnMixin:
         self, key, payload, result, completed_wall=None,
     ):
         """Commit one worker fact at the lifecycle tick boundary."""
-        del payload
         with self._navfn_validation_lock:
+            if (self._isolate_validation and
+                    payload.get("transaction_id") != self._navfn_validation_transaction):
+                # A late callback (including backpressure fallback) must not
+                # retire a replacement request at the same map coordinates.
+                return
             self._navfn_validation_pending.discard(key)
             if len(self._navfn_validation_results) >= self._NAVFN_RESULT_LIMIT:
                 oldest = next(iter(self._navfn_validation_results), None)
@@ -365,6 +372,9 @@ class GlobalFrontierPlanningNavfnMixin:
     def _consume_navfn_validation_result(self, key, payload):
         """Apply one worker result without performing another RPC."""
         with self._navfn_validation_lock:
+            if (self._isolate_validation and
+                    payload.get("transaction_id") != self._navfn_validation_transaction):
+                return None, False
             entry = self._navfn_validation_results.get(key)
             if entry is None:
                 return None, False
@@ -614,6 +624,14 @@ class GlobalFrontierPlanningNavfnMixin:
         )
         now = now_for(self)
         with self._navfn_validation_lock:
+            # LifecycleManager may drop a queued NAVFN_RESULT on replan.
+            # Both pending and completed entries belong to that transaction.
+            # The worker stays bounded and a successor validates from scratch.
+            tx = payload["transaction_id"]
+            if self._isolate_validation and tx != self._navfn_validation_transaction:
+                self._navfn_validation_transaction = tx
+                self._navfn_validation_pending.clear()
+                self._navfn_validation_results.clear()
             cached = self._navfn_validation_results.get(key)
             pending = key in self._navfn_validation_pending
             if cached is None and not pending:

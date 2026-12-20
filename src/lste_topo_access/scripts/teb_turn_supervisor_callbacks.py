@@ -1163,6 +1163,8 @@ class TebTurnSupervisorCallbacksMixin:
                 )
             except (TypeError, ValueError):
                 self.active_action_graph_transaction_id = 0
+            self.active_work_item_id = payload.get("active_work_item_id")
+            self.active_attempt_id = payload.get("active_attempt_id")
             self.active_action_route_ownership = str(
                 payload.get(
                     "active_route_ownership",

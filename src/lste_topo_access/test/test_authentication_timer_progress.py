@@ -83,9 +83,11 @@ class AuthenticationTimerProgressTest(unittest.TestCase):
     def test_away_from_source_preserves_return_and_stops_after_six_windows(self):
         o=Owner();o.auth.state='returning';o.pose_odom.x=4.
         self.tick(o,0.)
-        for i in range(1,7):self.tick(o,i*10.1)
+        # Six retries must also span the 140 s minimum final recovery window.
+        for i in range(1,7):self.tick(o,i*30.)
+
         self.assertEqual(o.auth.state,'returning')
         self.assertTrue(o.auth.return_recovery_final_blocked)
-        self.tick(o,61.);self.tick(o,62.)
+        self.tick(o,181.);self.tick(o,182.)
         self.assertEqual(sum(e=='portal_authentication_return_unrecoverable' for e,_ in o.events),1)
 if __name__=='__main__':unittest.main()

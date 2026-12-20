@@ -3,6 +3,9 @@
 """Runtime-state initialization for the Goal Manager ROS node."""
 
 import math
+import os
+from newgen_successor import Successor
+from newgen_progress import Progress
 from typing import List, Optional, Tuple
 
 import rospy
@@ -27,6 +30,18 @@ from goal_context_observation import ContextObservationPolicy
 from goal_manager_modes import EXPLORE_PASS_MODE, STATE_PASS
 from goal_manager_target_approach_transaction import TargetApproachTransaction
 from goal_manager_target_observation_gate import TargetObservationGate
+
+def reset_search_monitors(manager):
+    """Scope idle budgets, receipts, observed regions and grants to one mission."""
+    manager.release_intent = None
+    manager.successor = Successor()
+    manager.mission_progress = Progress()
+    manager.portal_proof = {}
+    manager.resolved_places = set()
+    manager.certified_portals = set()
+    manager.alignment_owner = None
+    manager.alignment_deadline = 0.
+
 
 class GoalManagerRuntimeStateMixin:
     def _initialize_runtime_state(self, gp):
@@ -229,6 +244,9 @@ class GoalManagerRuntimeStateMixin:
         # lateral, Navfn-validated observation move.  This is an active
         # information action, not a target pursuit segment.
         self.target_parallax_goal: Optional[PoseStamped] = None
+        self.newgen_a2 = os.getenv("LSTE_NEWGEN_A2", "1") == "1"
+        self.parallax_view = None
+        reset_search_monitors(self)
         self.target_parallax_attempts = 0
         self.target_parallax_completed = False
         self.target_parallax_active_side = ""

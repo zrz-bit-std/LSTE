@@ -104,7 +104,10 @@ class GlobalFrontierLifecycleSyncTest(unittest.TestCase):
 
         owner._on_lifecycle_transition(State.DISPATCHED, State.FAILED, None)
 
-        self.assertEqual(released, [{"discard_prefetch": True}])
+        self.assertEqual(released, [{
+            "discard_prefetch": True, "queue_successor": True,
+            "await_controller_release_ack": False, "terminal_contract": None,
+        }])
         self.assertEqual(owner.last_planning_wall, 0.0)
 
 

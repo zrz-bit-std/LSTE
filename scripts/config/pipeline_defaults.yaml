@@ -8,6 +8,17 @@ WORLD: worlds/topo3.0_catch_mode/session_test/env04_no_pro3.world
 TASK_JSON: model/Data_exchange/vlm_prompt/lab/yellow_cup.json
 TASK_ID: yellow_cup
 
+# newgen A interventions. Override each with 0 in the experiment overlay.
+# A1_LINEAR=0 with A1=1 reproduces the yaw-only parallax intervention.
+LSTE_NEWGEN_A1: 1
+LSTE_NEWGEN_A1_LINEAR: 1
+# Independent experiment. Only explicitly granted terminal alignment may steer.
+LSTE_NEWGEN_A1_PHASES: 0
+LSTE_NEWGEN_A2: 1
+LSTE_NEWGEN_A3: 1
+LSTE_NEWGEN_A4: 1
+LSTE_NEWGEN_A5: 1
+
 # Initial Pro3 pose when its model is spawned. X/Y/Z use Gazebo world metres;
 # YAW is radians, counter-clockwise about +Z. The default yaw (+pi/2) makes the
 # Pro3 forward axis face the world +Y direction. Edit these four values before

@@ -242,6 +242,16 @@ class TebTurnSupervisorControlMixin:
             )
         payload = {
             "event": "teb_command",
+            "turn_error": (
+                round(normalize_angle(self.turn_target_yaw - self.pose.theta), 5)
+                if supervisor_owned_turn and getattr(self, "turn_target_yaw", None) is not None
+                and getattr(self, "pose", None) is not None else None
+            ),
+            "active_goal_transaction_id": int(getattr(self, "active_action_goal_transaction_id", 0) or 0),
+            "work_item_id": getattr(self, "active_work_item_id", None),
+            "attempt_id": getattr(self, "active_attempt_id", None),
+            "active_intent_source": str(getattr(self, "active_action_source", "unknown")),
+            "active_target_track_id": str(getattr(self, "active_action_target_track_id", "")),
             "transaction_id": int(transaction_id),
             "lifecycle_transaction_id": int(transaction_id),
             "mission_transaction_id": int(effective_planner_transaction_id),

@@ -471,6 +471,27 @@ class RetiredPortalRestoreTest(unittest.TestCase):
             (name, fields))
         return host, default_record
 
+    def test_straight_only_skip_with_no_preferred_place_is_bounded(self):
+        # 133235: portal 2 was certified and unentered. The straight
+        # alternative scored 0.0, below the positive-room threshold.
+        from unittest.mock import patch
+        host, _ = self._host()
+        rec = host.portal_hypothesis_ledger.get(2)
+        for key in ("retired_by_place_id", "retired_by_score", "retired_by_portal_id"):
+            rec.pop(key)
+        rec.update(gp_authentication_state="completed", semantic_score=-.2333)
+        self.assertFalse(host._restore_portal_entries_if_exhausted(now=1.))
+        host._retire_negative_room_entry(rec, 2, -.2333, 2., straight_only=True)
+        with patch.dict("os.environ", LSTE_NEWGEN_A3="0"):
+            self.assertFalse(host._restore_portal_entries_if_exhausted(now=3.))
+        host.target_region_claim_active = True
+        self.assertFalse(host._restore_portal_entries_if_exhausted(now=4.))
+        host.target_region_claim_active = False
+        self.assertTrue(host._restore_portal_entries_if_exhausted(now=5.))
+        self.assertEqual(rec["policy_restore_count"], 1)
+        rec.update(exploration_suppressed=True, policy_skip_reason="negative_room_turn")
+        self.assertFalse(host._restore_portal_entries_if_exhausted(now=6.))
+
     def test_retired_side_door_is_restored_after_decoy_completion(self):
         host, record = self._host()
         self.assertTrue(host._restore_portal_entries_if_exhausted(now=10.0))

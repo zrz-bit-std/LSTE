@@ -392,6 +392,11 @@ install(FILES
   scripts/goal_manager_viewpoint.py
   scripts/goal_manager_target_viewpoint_geometry.py
   scripts/goal_manager_target_follow.py
+  scripts/newgen_alignment.py
+  scripts/newgen_parallax.py
+  scripts/newgen_successor.py
+  scripts/newgen_resync.py
+  scripts/newgen_progress.py
   scripts/goal_manager_target_approach_transaction.py
   scripts/goal_manager_target_viewpoint_attempt_ledger.py
   scripts/goal_manager_target_observation_gate.py

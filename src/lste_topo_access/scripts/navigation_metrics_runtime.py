@@ -118,6 +118,10 @@ class NavigationMetricsRuntimeMixin:
         return {
             "experiment": {
                 "pipeline_config": param("pipeline_config"),
+                "newgen": {
+                    name: os.getenv("LSTE_NEWGEN_" + name, "0" if name == "A1_PHASES" else "1") == "1"
+                    for name in ("A1", "A1_LINEAR", "A1_PHASES", "A2", "A3", "A4", "A5")
+                },
                 "pipeline_config_sha256": param("pipeline_config_sha256"),
                 "world": param("world"),
                 "initial_pose": {

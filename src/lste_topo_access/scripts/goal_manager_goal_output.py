@@ -376,6 +376,7 @@ class GoalManagerGoalOutputMixin:
             String(data=json.dumps(intent, sort_keys=True))
         )
         self.pub_goal_intent.publish(String(data=json.dumps(intent, sort_keys=True)))
+        self.release_intent = dict(intent)
         self.target_terminal_observation_intent_sent = True
         self.target_terminal_observation_pending_transaction = int(
             self.goal_command_id
@@ -760,6 +761,8 @@ class GoalManagerGoalOutputMixin:
             "stamp": rospy.Time.now().to_sec(),
             "lifecycle_transaction_id": lifecycle_id,
         })
+        if hasattr(self, "successor"):
+            self.successor.command = dict(command)
         self.pub_goal_command.publish(String(data=json.dumps(command, sort_keys=True)))
         if self.goal_source == "global_slam_frontier":
             from portal_authentication_turn_contract import authentication_turn_contract

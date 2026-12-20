@@ -97,7 +97,10 @@ class LifecycleFailureCleanupTest(unittest.TestCase):
 
         self.assertEqual(settled[0][0], "failed")
         self.assertEqual(settled[0][2], "lifecycle_failed")
-        self.assertEqual(released, [{"discard_prefetch": True}])
+        self.assertEqual(released, [{
+            "discard_prefetch": True, "queue_successor": True,
+            "await_controller_release_ack": False, "terminal_contract": None,
+        }])
 
 
 if __name__ == "__main__":

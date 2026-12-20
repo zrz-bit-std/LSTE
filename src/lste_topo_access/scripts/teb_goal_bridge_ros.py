@@ -69,6 +69,9 @@ def _create_publishers(bridge):
 
 
 def _create_subscribers(bridge):
+    # State is replaced on a hard reset. Do not bind the old recovery object.
+    bridge.mux_feedback = rospy.Subscriber(
+        "/lste/cmd_vel_mux/status", String, lambda msg: bridge.resync.observe(msg), queue_size=1)
     if bridge.use_goal_command:
         # Atomic mission commands are the sole bridge ownership boundary.
         # Keeping the legacy pose and intent streams in this lifecycle queue

@@ -45,6 +45,9 @@ class TargetResultIngressFixture:
         self.lifecycle_manager = SimpleNamespace(current_transaction_id=9001)
         self.calls = []
 
+    def _canonical_lifecycle_transaction_id(self):
+        return self.lifecycle_manager.current_transaction_id
+
     def _enqueue_bridge_event(self, event_type, payload=None, transaction_id=None):
         self.calls.append((event_type, payload, transaction_id))
         return True

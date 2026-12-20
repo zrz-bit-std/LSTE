@@ -8,6 +8,8 @@ import tf
 from move_base_msgs.msg import MoveBaseAction
 
 from goal_context import default_goal_context
+from newgen_progress import Progress
+from newgen_resync import Resync
 
 
 def initialize_bridge_state(bridge):
@@ -26,6 +28,8 @@ def initialize_bridge_state(bridge):
 
 
 def _initialize_action_state(bridge):
+    bridge.resync = Resync()
+    bridge.motion_progress = Progress()
     bridge.latest_goal = None
     bridge.last_dispatched_goal = None
     # Geometry alone cannot identify a mission action: a successor route may

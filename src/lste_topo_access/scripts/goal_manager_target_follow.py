@@ -7,6 +7,7 @@ frontier recovery can be edited independently.
 
 import copy
 import math
+import newgen_parallax
 from typing import Optional, Tuple
 
 import rospy
@@ -232,6 +233,8 @@ class GoalManagerTargetFollowMixin:
         goal = getattr(self, "target_parallax_goal", None)
         if goal is None or getattr(self, "target_parallax_completed", False):
             return False
+        if getattr(self, "newgen_a2", False):
+            return newgen_parallax.exit_view(self, now)
         if not getattr(self, "target_candidate_viewpoint_diverse", False):
             return False
         try:
@@ -292,6 +295,13 @@ class GoalManagerTargetFollowMixin:
             # The bridge cancelled this action. Re-publishing the failed pose
             # under another source would turn a recovery wait into a retry.
             return True, None
+
+        if (getattr(self, "newgen_a2", False) and self.target_parallax_failed_sides
+                and self.target_parallax_attempts < 2 and not self.target_follow_confirmed):
+            other = self._target_parallax_observation_goal(now)
+            if other is not None:
+                self.goal_source = "target_parallax"
+                return True, other
 
         latest_state = getattr(self, "latest_state_msg", None)
         is_locked = bool(
@@ -412,8 +422,9 @@ class GoalManagerTargetFollowMixin:
         existing = getattr(self, "target_parallax_goal", None)
         if existing is not None:
             return existing
-        if getattr(self, "target_follow_confirmed", False) or getattr(
-            self, "target_candidate_viewpoint_diverse", False
+        if getattr(self, "target_follow_confirmed", False) or (
+            getattr(self, "target_candidate_viewpoint_diverse", False)
+            and not getattr(self, "newgen_a2", False)
         ):
             return None
         candidate_hits = int(getattr(self, "target_candidate_hits", 0))
@@ -497,6 +508,8 @@ class GoalManagerTargetFollowMixin:
             self.target_parallax_attempts += 1
             self.target_parallax_goal = copy.deepcopy(endpoint)
             self.target_parallax_active_side = side_name
+            if getattr(self, "newgen_a2", False):
+                newgen_parallax.start_view(self, now)
             self.target_execution_state = "TARGET_PARALLAX"
             self.publish_goal_arbitration(
                 "target_parallax_viewpoint_selected",
@@ -528,6 +541,10 @@ class GoalManagerTargetFollowMixin:
                 self.target_parallax_attempts,
             )
             return self.target_parallax_goal
+        if getattr(self, "newgen_a2", False) and self.target_parallax_attempts >= 2:
+            self.target_parallax_completed = True
+            self.publish_goal_arbitration("parallax_sides_exhausted",
+                                          failed_sides=self.target_parallax_failed_sides)
         return None
 
     def _start_confirmed_target_segment(self, now: float) -> Optional[PoseStamped]:

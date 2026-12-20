@@ -612,6 +612,10 @@ class LifecycleManager:
                     self.dropped_events += 1
                     self.dropped_sample_events += 1
                     return False
+                if event.type == EventType.COSTMAP_UPDATED and key[2] == "full":
+                    # A new full grid subsumes every earlier patch. Leave
+                    # the marker queued so later deltas reuse its slot.
+                    self._coalesced_events.pop((event.type, 0, "delta"), None)
                 self._coalesced_events[key] = self._coalesced_replacement(
                     previous, event, key
                 )
@@ -666,6 +670,14 @@ class LifecycleManager:
             if event.type in cls._TRANSACTION_INDEPENDENT_EVENT_TYPES:
                 return event.type, 0, stream
             return event.type, int(event.transaction_id), stream
+        if event.type == EventType.COSTMAP_UPDATED:
+            # Full snapshots and patches survive a route change, but a
+            # patch can never supersede the snapshot it depends on.
+            kind = (event.payload[0] if isinstance(event.payload, (tuple, list))
+                    and event.payload else "full")
+            if kind not in ("full", "delta", "resync"):
+                return None
+            return event.type, 0, "full" if kind == "full" else "delta"
         if event.type in cls._TRANSACTION_INDEPENDENT_EVENT_TYPES:
             return event.type, 0, "state"
         if event.type not in cls._COALESCED_EVENT_TYPES:
@@ -681,18 +693,6 @@ class LifecycleManager:
             ):
                 return None
             stream = ("feedback", payload[1])
-        elif isinstance(event.payload, (tuple, list)) and event.payload:
-            if event.type == EventType.COSTMAP_UPDATED:
-                kind = event.payload[0]
-                if kind not in ("full", "delta", "resync"):
-                    return None
-                stream = "full" if kind == "full" else "delta"
-            else:
-                stream = None
-        elif event.type == EventType.COSTMAP_UPDATED:
-            # A bare event is treated as a full-grid sample for defensive
-            # recovery. Normal markers carry their stream explicitly.
-            stream = "full"
         else:
             stream = None
         return event.type, int(event.transaction_id), stream
@@ -717,11 +717,21 @@ class LifecycleManager:
             )
         return event
 
-    def _materialize_event(self, marker: Event) -> Event:
+    def _materialize_event(self, marker: Event) -> Optional[Event]:
         key = self._coalescing_key(marker)
         if key is None:
             return marker
         with self._inbox_state_lock:
+            if marker.type == EventType.COSTMAP_UPDATED and key[2] == "delta":
+                if key not in self._coalesced_events:
+                    self._coalesced_markers.discard(key)
+                    return None
+                if (marker.type, 0, "full") in self._coalesced_events:
+                    # delta -> full -> delta can reuse an earlier marker.
+                    # Move that marker after the full grid under the same
+                    # inbox lock. The preceding get freed exactly one slot.
+                    self.inbox.put_nowait(marker)
+                    return None
             event = self._coalesced_events.pop(key, None)
             self._coalesced_markers.discard(key)
         if event is None:
@@ -830,6 +840,8 @@ class LifecycleManager:
                     except queue.Empty:
                         break
                     event = self._materialize_event(marker)
+                if event is None:
+                    continue
                 if event.type == EventType.RESET:
                     reset_processed = True
                     duplicate_reset = bool(event.reset_duplicate)

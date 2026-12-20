@@ -840,6 +840,16 @@ class GlobalFrontierPlanningSnapshotMixin:
             )
             return
 
+        if local_reobserve_available or structural_candidate_pending:
+            self.publish_status(
+                "no_successor_evidence",
+                filtered={
+                    "failed_viewpoint": getattr(self, "last_work_item_failed_viewpoint_skips", 0),
+                    "portal_rejected": getattr(self, "last_portal_probe_viewpoint_rejections", 0),
+                    "graph_policy": getattr(self, "last_graph_policy_rejections", 0),
+                    "graph_hop": getattr(self, "last_place_graph_hop_skips", 0),
+                },
+            )
         if completion_decision is not None:
             if completion_decision.action == "complete_exploration":
                 reopen_helper = getattr(self, "_reopen_pruned_observations_if_exhausted", None)

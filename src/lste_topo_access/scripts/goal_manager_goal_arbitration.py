@@ -291,6 +291,7 @@ class GoalManagerGoalArbitrationMixin:
         # region-recovery replan once the timeout expires.
         if (
             self.global_frontier_enabled
+            and not getattr(getattr(self, "successor", None), "enabled", False)
             and int(getattr(self, "last_published_frontier_route_id", 0) or 0) > 0
             and not getattr(self, "task_done_published", False)
         ):

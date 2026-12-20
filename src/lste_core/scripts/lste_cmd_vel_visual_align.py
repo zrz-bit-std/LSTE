@@ -119,3 +119,26 @@ class TargetVisualAlignController:
         self.was_aligning = False
         vx = max(0.0, float(incoming_linear_x))
         return True, float(vx), 0.0, "target_visual_align_centered"
+
+
+def alignment_authorized(grant, command, now, vx, wz):
+    """Require a fresh exact grant. A stop or supervised turn remains authoritative."""
+    if (not grant or not command or grant.get("authorized") is not True
+            or not command.get("active_action") or command.get("decision") != "pass_through"
+            or command.get("active_intent_source") not in ("target_follow", "target_terminal_advance")
+            or not grant.get("track") or grant["track"] != command.get("active_target_track_id")
+            or max(abs(vx), abs(wz)) <= .001):
+        return False
+    try:
+        if not (0 <= now-float(grant["stamp"]) <= .65 and now < float(grant["expires"])):
+            return False
+    except (KeyError, ValueError, TypeError):
+        return False
+    fields = (
+        ("active_action_generation", "active_action_generation"),
+        ("active_route_id", "active_action_route_id"),
+        ("active_goal_transaction_id", "active_goal_transaction_id"),
+        ("active_action_lifecycle_transaction_id", "active_action_transaction_id"),
+        ("active_route_map_epoch", "active_action_map_epoch"),
+    )
+    return all(grant.get(a) and grant[a] == command.get(b) for a, b in fields)

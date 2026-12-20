@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+import os
 import threading
 
 import rospy
@@ -19,14 +20,19 @@ except ImportError:
 
 from lste_cmd_vel_visual_align import (
     TargetVisualAlignController,
+    alignment_authorized,
     state_speed_ceiling,
 )
-from utils.route_ownership import normalize_ownership
+from utils.route_ownership import normalize_ownership, graph_route_admission_error
 
 
 class CmdVelMuxNode:
     def __init__(self):
         rospy.init_node("lste_cmd_vel_mux")
+        self.check_ownership = os.getenv("LSTE_NEWGEN_A4", "1") == "1"
+        self.last_valid_output = None
+        self.parallax_direction = os.getenv("LSTE_NEWGEN_A1", "1") == "1"
+        self.parallax_linear = os.getenv("LSTE_NEWGEN_A1_LINEAR", "1") == "1"
         self.mode = str(rospy.get_param("~initial_mode", "teb")).strip().lower()
         if self.mode not in ("sappo", "teleop", "teb"):
             self.mode = "teb"
@@ -124,6 +130,12 @@ class CmdVelMuxNode:
         self.lste_state = 0
         self.odom_yaw = None
         self.visual_align = TargetVisualAlignController()
+        self.explicit_alignment = self.parallax_direction and os.getenv(
+            "LSTE_NEWGEN_A1_PHASES", "0") == "1"
+        self.alignment_grant = {}
+        if self.explicit_alignment:
+            self.alignment_sub = rospy.Subscriber(
+                "/lste/terminal_alignment", String, self.on_alignment_grant, queue_size=1)
         self.scan_forward_min = float("inf")
         self.scan_stamp = None
         self.scan_received_time = None
@@ -320,7 +332,25 @@ class CmdVelMuxNode:
             if st != 2:
                 self.visual_align.clear()
 
+    def on_alignment_grant(self, message):
+        try:
+            data = json.loads(message.data)
+            if not isinstance(data, dict):
+                return
+            stamp = float(data.get("stamp", 0.))
+        except (TypeError, ValueError):
+            return
+        with self.lock:
+            if stamp < float(self.alignment_grant.get("stamp", 0.)):
+                return
+            self.alignment_grant = data
+            self.visual_align.clear()
+            if data.get("authorized") is True:
+                self.visual_align.record_detection(data.get("cx"), stamp, self.odom_yaw)
+
     def on_detections(self, message):
+        if getattr(self, "explicit_alignment", False):
+            return
         dets = getattr(message, "target_dets", None) or ()
         if not dets:
             return
@@ -489,11 +519,20 @@ class CmdVelMuxNode:
         # SA-PPO, teleop) at the actuator boundary.  ``message`` is copied so
         # the source's own command object is never mutated.
         governed = copy.deepcopy(message)
-        if source == "teb" and getattr(self, "target_visual_align_enabled", False):
+        if (source == "teb" and getattr(self, "target_visual_align_enabled", False)
+                and not (command_identity or {}).get("uninstalled_stop")):
             with self.lock:
                 align_ctrl = getattr(self, "visual_align", None)
                 lste_state = getattr(self, "lste_state", 0)
                 odom_yaw = getattr(self, "odom_yaw", None)
+                if getattr(self, "explicit_alignment", False):
+                    allowed = alignment_authorized(
+                        self.alignment_grant, command_identity, rospy.get_time(),
+                        governed.linear.x, governed.angular.z)
+                    command_identity = dict(command_identity or {},
+                                            direction_owner="terminal" if allowed else "teb")
+                    if not allowed:
+                        align_ctrl = None
                 if align_ctrl is not None:
                     override, vx, wz, align_reason = align_ctrl.compute_command(
                         lste_state,
@@ -504,13 +543,32 @@ class CmdVelMuxNode:
                     )
                 else:
                     override, vx, wz, align_reason = False, governed.linear.x, governed.angular.z, None
-            if override:
+            # A visual turn also requests vx=0. In 040327 this suppressed
+            # translation even after steering was fixed. Keep both requests
+            # advisory on an authenticated side-step, before the governor.
+            if (getattr(self, "parallax_direction", False)
+                    and (command_identity or {}).get("parallax_authorized")):
+                command_identity = dict(command_identity, direction_owner="teb")
+                if override:
+                    command_identity["visual_request"] = [vx, wz, align_reason]
+                    if not getattr(self, "parallax_linear", True):
+                        governed.linear.x = vx
+            elif override:
                 governed.linear.x = vx
                 governed.angular.z = wz
                 filter_reason = align_reason
         governed.linear.x, governor_limit, governor_reason = self._governed_linear(
             float(governed.linear.x)
         )
+        if (source == "teb" and command_identity and command_identity.get("active_action")
+                and not command_identity.get("uninstalled_stop")):
+            self.last_valid_output = {
+                "stamp": rospy.get_time(), "linear_x": governed.linear.x,
+                "angular_z": governed.angular.z,
+                "sequence": command_identity.get("command_sequence"),
+                "transaction_id": command_identity.get("transaction_id"),
+                "route_id": command_identity.get("route_id"),
+            }
         self.output_pub.publish(governed)
         self.publish_status(
             source=source,
@@ -581,6 +639,8 @@ class CmdVelMuxNode:
                 self.teb_contract_last_transaction_id = 0
                 self.teb_contract_last_sequence = 0
                 self.teb_contract_identity = None
+                self.last_valid_output = None
+                self.alignment_grant = {}
                 self.reset_teb_filter()
                 self.scan_forward_min = float("inf")
                 self.scan_stamp = None
@@ -685,10 +745,14 @@ class CmdVelMuxNode:
         """Stop on an untrusted command instead of executing stale motion."""
         with self.lock:
             self.teb_contract_rejection_count += 1
+            expected = dict(getattr(self, "teb_contract_identity", None) or {})
+            last_output = getattr(self, "last_valid_output", None)
         rejection_identity = dict(identity or {})
         rejection_identity.update(
             {
                 "identity_mismatch": True,
+                "expected": expected,
+                "last_valid_output": last_output,
                 "rejection_reason": str(reason),
             }
         )
@@ -762,6 +826,10 @@ class CmdVelMuxNode:
                 payload.get("planner_contract_sequence", 0) or 0
             )
             active_action = bool(payload.get("active_action", False))
+            work_item_id = int(payload.get("work_item_id") or 0)
+            attempt_id = int(payload.get("attempt_id") or 0)
+            goal_tx = int(payload.get("active_goal_transaction_id") or 0)
+            planner_seq = int(payload.get("planner_command_sequence") or 0)
             raw_map_epoch = payload.get("map_epoch")
             map_epoch = (
                 None
@@ -788,9 +856,12 @@ class CmdVelMuxNode:
         identity = {
             "transaction_id": transaction_id,
             "command_sequence": command_sequence,
-            "planner_command_sequence": int(
-                payload.get("planner_command_sequence", 0) or 0
-            ),
+            "planner_command_sequence": planner_seq,
+            "work_item_id": work_item_id,
+            "attempt_id": attempt_id,
+            "active_goal_transaction_id": goal_tx,
+            "turn_error": payload.get("turn_error"),
+            "active_target_track_id": str(payload.get("active_target_track_id", "")),
             "planner_transaction_id": planner_transaction_id,
             "active_action_transaction_id": active_transaction_id,
             "graph_transaction_id": graph_transaction_id,
@@ -807,6 +878,7 @@ class CmdVelMuxNode:
             "map_epoch": map_epoch,
             "planner_map_epoch": planner_map_epoch,
             "active_action_map_epoch": active_map_epoch,
+            "active_intent_source": str(payload.get("active_intent_source", "unknown")),
             "decision": str(payload.get("decision", "unknown") or "unknown"),
             "state": str(payload.get("state", "unknown") or "unknown"),
         }
@@ -814,6 +886,23 @@ class CmdVelMuxNode:
         input_command.linear.x = linear_x
         input_command.angular.z = angular_z
         nonzero = abs(linear_x) > 0.001 or abs(angular_z) > 0.001
+        strict = getattr(self, "check_ownership", False)
+        admission = ""
+        if strict:
+            admission = graph_route_admission_error(
+                identity, route_id, identity["active_intent_source"])
+            if not graph_owned and work_item_id > 0 and attempt_id <= 0:
+                admission = "missing_observation_attempt_id"
+        installed = bool(
+            active_action and transaction_id == planner_transaction_id == active_transaction_id > 0
+            and route_id == planner_route_id == active_route_id > 0
+            and planner_action_generation == active_action_generation > 0
+            and map_epoch is not None and map_epoch == planner_map_epoch == active_map_epoch
+            and (not graph_owned or graph_transaction_id == planner_graph_transaction_id
+                 == active_graph_transaction_id) and not admission
+        )
+        identity["parallax_authorized"] = installed and identity["active_intent_source"] == "target_parallax"
+        identity["uninstalled_stop"] = strict and not nonzero and not installed
         with self.lock:
             last_transaction_id = self.teb_contract_last_transaction_id
             last_sequence = self.teb_contract_last_sequence
@@ -824,6 +913,15 @@ class CmdVelMuxNode:
                 and command_sequence <= last_sequence
             ):
                 reason = "stale_command_transaction"
+            elif not math.isfinite(linear_x) or not math.isfinite(angular_z):
+                reason = "invalid_velocity"
+            elif nonzero and admission:
+                reason = admission
+            elif (strict and transaction_id == last_transaction_id and active_action
+                  and active_action_generation < int(
+                      (getattr(self, "teb_contract_identity", None) or {}).get(
+                          "active_action_generation", 0))):
+                reason = "stale_action_generation"
             elif nonzero and planner_transaction_id != transaction_id:
                 reason = "planner_transaction_mismatch"
             elif nonzero and route_id <= 0:
@@ -897,13 +995,17 @@ class CmdVelMuxNode:
                 reason = "active_map_epoch_mismatch"
             else:
                 reason = ""
-            if not reason:
+            # A zero from a newer, uninstalled plan may stop the robot but
+            # cannot advance the watermark past the running action.
+            if not reason and not identity["uninstalled_stop"]:
                 self.teb_contract_last_transaction_id = transaction_id
                 self.teb_contract_last_sequence = command_sequence
                 self.teb_contract_identity = identity
         if reason:
             self._reject_teb_contract(reason, identity, input_command)
             return
+        if identity["uninstalled_stop"]:
+            input_command = Twist()
         self._process_teb_command(input_command, identity)
 
     def _process_teb_command(self, message, command_identity=None):
@@ -971,7 +1073,7 @@ class CmdVelMuxNode:
         if self.require_teb_command_contract:
             self._reject_teb_contract("missing_transaction_identity", input_command=message)
             return
-        self._process_teb_command(message, self.teb_contract_identity)
+        self._process_teb_command(message, None)
 
     def on_teb_feedback(self, message):
         """Cache the next angular motion in TEB's selected trajectory.
