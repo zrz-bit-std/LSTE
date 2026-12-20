@@ -1,3 +1,4 @@
+LSTE_KERNEL: legacy
 # Default parameters for lifecycle pipeline launchers. Edit this file, then
 # restart the LSTE node session; no catkin rebuild is required for these values.
 # Relative paths are resolved from the workspace root ($WS / $LSTE_WS).

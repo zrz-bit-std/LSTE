@@ -107,6 +107,10 @@ start_navigation_metrics_window() {
 start_observability_and_controller() {
   mkdir -p "$WS/runtime/navigation"
   start_navigation_metrics_window
+  if [[ "${LSTE_KERNEL,,}" == "slim" ]]; then
+    echo "[nodes] Slim kernel active; skipping legacy controller_switch."
+    return
+  fi
 
   # Keep controller configuration as data. This avoids a fragile shell command
   # with dozens of inline assignments and makes each forwarded setting explicit.

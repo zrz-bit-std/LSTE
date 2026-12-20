@@ -199,6 +199,20 @@ class HealthAudit:
             "1", "true", "yes", "on"
         )
         detector_node = str(rospy.get_param("~detector_node", "")).strip()
+        kernel = str(rospy.get_param("~kernel", "legacy")).strip().lower()
+        if kernel == "slim":
+            legacy_replaced = {
+                "/lste_goal_manager",
+                "/lste_score_node",
+                "/lste_state_node",
+                "/lste_controller_switch",
+                "/lste_cmd_vel_mux",
+                "/oc_srfc_proj",
+            }
+            self.expected_nodes = [n for n in self.expected_nodes if n not in legacy_replaced]
+            for slim_node in ("/lste_slim_navigator", "/lste_slim_safety_mux"):
+                if slim_node not in self.expected_nodes:
+                    self.expected_nodes.append(slim_node)
         if mode in ("teb", "teleop"):
             self.expected_nodes = [node for node in self.expected_nodes if node != "/StageEnv_0"]
         if not legacy_gp:

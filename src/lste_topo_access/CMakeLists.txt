@@ -472,6 +472,15 @@ install(FILES
   scripts/teb_native_reseed.py
   scripts/teb_turn_supervisor_state.py
   scripts/teb_turn_supervisor_turn_lifecycle.py
+  scripts/lste_slim_navigator.py
+  scripts/slim/__init__.py
+  scripts/slim/slim_config.py
+  scripts/slim/slim_geometry.py
+  scripts/slim/slim_gp_portals.py
+  scripts/slim/slim_topo_graph.py
+  scripts/slim/slim_target_tracker.py
+  scripts/slim/slim_scheduler.py
+  scripts/slim/slim_execution.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

@@ -16,7 +16,9 @@ start_mission_and_perception_windows() {
        sleep 0.5; \\
      done"
 
-  start_goal_manager_window
+  if [[ "${LSTE_KERNEL,,}" != "slim" ]]; then
+    start_goal_manager_window
+  fi
   start_prompt_and_detector_windows
   start_state_and_visualization_windows
 }
@@ -129,6 +131,15 @@ start_prompt_and_detector_windows() {
 }
 
 start_state_and_visualization_windows() {
+  if [[ "${LSTE_KERNEL,,}" == "slim" ]]; then
+    tmux_new_window 8 "$WS" "vis" \
+      "$WAIT_ROSCORE; roslaunch lste_core lste_det_vis.launch \
+        tracking_enabled:=$DETECTION_VISUAL_TRACKING_ENABLED \
+        display_sync_mode:=$DETECTION_DISPLAY_SYNC_MODE \
+        display_history_size:=$DETECTION_DISPLAY_HISTORY_SIZE \
+        tracking_mode:=$DETECTION_TRACKING_MODE detector_backend:=$DETECTOR_BACKEND"
+    return
+  fi
   tmux_new_window 6 "$WS" "score" \
     "$WAIT_ROSCORE; rosrun lste_core lste_score_node.py \\
       _w_target:=0.2 _w_env:=0.3 _w_ctx:=0.5 _lambda_neg:=0.7 \\

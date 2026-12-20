@@ -49,27 +49,35 @@ start_teb_navigation_windows() {
        allow_route_continuation_replacement:=$TEB_ALLOW_ROUTE_CONTINUATION_REPLACEMENT \\
        frontier_early_handoff_max_heading_deg:=$TEB_FRONTIER_EARLY_HANDOFF_MAX_HEADING_DEG \\
        frontier_stale_recovery_grace:=$TEB_FRONTIER_STALE_RECOVERY_GRACE \\
-       frontier_stale_recovery_max_distance:=$TEB_FRONTIER_STALE_RECOVERY_MAX_DISTANCE"
+       frontier_stale_recovery_max_distance:=$TEB_FRONTIER_STALE_RECOVERY_MAX_DISTANCE \\
+       start_bridge_and_supervisor:=$([[ "${LSTE_KERNEL,,}" == "slim" ]] && echo false || echo true)"
 
   if [[ "${LEGACY_GP_FRONTIER_ENABLED,,}" == "true" || "$LEGACY_GP_FRONTIER_ENABLED" == "1" ]]; then
     tmux_new_window 13 "$WS" "rviz_frontier" \
       "$WAIT_ROSCORE; rviz -d $GP_FRONTIER_RVIZ"
   fi
 
-  tmux_new_window 14 "$WS" "controller_switch" \
-    "$WAIT_ROSCORE; rosrun lste_core lste_controller_switch_node.py _initial_mode:=$LSTE_CONTROLLER"
-  tmux_new_window 15 "$WS" "cmd_vel_mux" \
-    "$WAIT_ROSCORE; rosrun lste_core lste_cmd_vel_mux_node.py \\
-      _initial_mode:=$LSTE_CONTROLLER _teb_forward_only:=$TEB_FORWARD_ONLY \\
-      _teb_angular_sign_switch_threshold:=$TEB_ANGULAR_SIGN_SWITCH_THRESHOLD \\
-      _teb_angular_deadband:=$TEB_ANGULAR_DEADBAND _scan_topic:=/pro3/rlscan \\
-      _teb_command_contract_topic:=/lste/cmd_vel/teb_contract \\
-      _require_teb_command_contract:=true \\
-      _governor_decel:=$MUX_GOVERNOR_DECEL _governor_min_gap:=$MUX_GOVERNOR_MIN_GAP \\
-      _governor_max_speed:=$MUX_GOVERNOR_MAX_SPEED _odom_topic:=/pro3/wheel_odom"
+  if [[ "${LSTE_KERNEL,,}" == "slim" ]]; then
+    tmux_new_window 15 "$WS" "slim_mux" \
+      "$WAIT_ROSCORE; rosrun lste_core lste_slim_safety_mux.py \\
+        _slim_config_path:=$WS/scripts/config/slim_defaults.yaml"
+  else
+    tmux_new_window 14 "$WS" "controller_switch" \
+      "$WAIT_ROSCORE; rosrun lste_core lste_controller_switch_node.py _initial_mode:=$LSTE_CONTROLLER"
+    tmux_new_window 15 "$WS" "cmd_vel_mux" \
+      "$WAIT_ROSCORE; rosrun lste_core lste_cmd_vel_mux_node.py \\
+        _initial_mode:=$LSTE_CONTROLLER _teb_forward_only:=$TEB_FORWARD_ONLY \\
+        _teb_angular_sign_switch_threshold:=$TEB_ANGULAR_SIGN_SWITCH_THRESHOLD \\
+        _teb_angular_deadband:=$TEB_ANGULAR_DEADBAND _scan_topic:=/pro3/rlscan \\
+        _teb_command_contract_topic:=/lste/cmd_vel/teb_contract \\
+        _require_teb_command_contract:=true \\
+        _governor_decel:=$MUX_GOVERNOR_DECEL _governor_min_gap:=$MUX_GOVERNOR_MIN_GAP \\
+        _governor_max_speed:=$MUX_GOVERNOR_MAX_SPEED _odom_topic:=/pro3/wheel_odom"
+  fi
   tmux_new_window 16 "$WS" "health" \
     "$WAIT_ROSCORE; python3 $WS/scripts/tools/lste_health_audit.py \\
       _controller_mode:=$LSTE_CONTROLLER \\
       _legacy_gp_frontier_enabled:=$LEGACY_GP_FRONTIER_ENABLED \\
-      _detector_node:=$DETECTOR_ROS_NODE"
+      _detector_node:=$DETECTOR_ROS_NODE \\
+      _kernel:=$LSTE_KERNEL"
 }

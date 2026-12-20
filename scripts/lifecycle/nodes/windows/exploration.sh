@@ -24,6 +24,10 @@ start_exploration_windows() {
     echo "[nodes] Global frontier disabled; starting online SLAM without the exploration executive."
   fi
 
+  local _start_frontier="$GLOBAL_FRONTIER_ENABLED"
+  if [[ "${LSTE_KERNEL,,}" == "slim" ]]; then
+    _start_frontier="false"
+  fi
   tmux_new_window 11 "$WS" "global_frontier" \
     "$WAIT_ROSCORE; roslaunch lste_topo_access online_slam_frontier.launch \\
       goal_topic:=$GLOBAL_FRONTIER_TOPIC command_topic:=/lste/global_frontier/route_command \\
@@ -93,6 +97,12 @@ start_exploration_windows() {
       semantic_hint_max_distance:=$GLOBAL_FRONTIER_SEMANTIC_HINT_MAX_DISTANCE \\
       navfn_empty_warmup_seconds:=$GLOBAL_FRONTIER_NAVFN_EMPTY_WARMUP_SECONDS \\
       navfn_startup_probe_distance:=$GLOBAL_FRONTIER_NAVFN_STARTUP_PROBE_DISTANCE \\
-      start_frontier:=$GLOBAL_FRONTIER_ENABLED \\
+      start_frontier:=$_start_frontier \\
       planning_period:=$GLOBAL_FRONTIER_PLANNING_PERIOD"
+  if [[ "${LSTE_KERNEL,,}" == "slim" ]]; then
+    tmux_new_window 3 "$WS" "slim_nav" \
+      "$WAIT_ROSCORE; until rostopic list | grep -qx /pro3/rlscan; do sleep 1; done; \
+       rosrun lste_topo_access lste_slim_navigator.py \
+         _slim_config_path:=$WS/scripts/config/slim_defaults.yaml"
+  fi
 }

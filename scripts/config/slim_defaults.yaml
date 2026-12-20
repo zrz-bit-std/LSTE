@@ -1,0 +1,59 @@
+# LSTE cut50try Clean-Room Slim Kernel Configuration
+# Exactly 48 physical / algorithmic parameters across 4 cohesive groups.
+# Zero legacy dual-track flags, zero redundant inter-process timeout glue.
+
+# --- Group 1: Robot Geometry, Dynamics & Safety Mux (12) ---
+robot_radius: 0.30
+min_obstacle_dist: 0.22
+planning_clearance: 0.56
+max_linear_speed: 0.50
+max_angular_speed: 0.80
+brake_decel: 0.60
+brake_min_gap: 0.45
+xy_goal_tolerance: 0.50
+pre_align_enter_deg: 80.0
+pre_align_exit_deg: 25.0
+angular_deadband: 0.02
+forward_only: true
+
+# --- Group 2: Perception & Visual Pipeline Contract (12) ---
+task_json: "model/Data_exchange/vlm_prompt/lab/yellow_cup.json"
+task_id: "yellow_cup"
+vllm_model: "model/MiniCPM/OpenBMB/MiniCPM4-0___5B"
+prompt_cache_enabled: true
+wedetect_variant: "base"
+wedetect_runtime: "tensorrt"
+score_threshold: 0.20
+nms_iou: 0.70
+spin_hz: 10.0
+max_image_age_s: 1.0
+small_object_tile_enabled: true
+tile_interval_s: 0.40
+
+# --- Group 3: GP Portal Extraction, Topology & Semantic Scoring (12) ---
+gp_angle_bins: 120
+gp_length_scale: 0.14
+portal_width_min_m: 0.65
+portal_width_max_m: 2.80
+portal_match_radius_m: 0.70
+frontier_min_gap_m: 0.65
+room_view_core_deg: 50.0
+room_turn_defer_deg: 60.0
+pos_logistic_mid: 0.40
+pos_logistic_steep: 10.0
+neg_penalty_weight: 0.90
+prefetch_lookahead_m: 1.35
+
+# --- Group 4: Target Hypothesis, Parallax & Single Watchdog (12) ---
+sight_min_score: 0.20
+parallax_min_baseline_m: 0.20
+triangulation_max_rms_m: 0.20
+observe_dist_min_m: 0.85
+observe_dist_max_m: 1.50
+done_min_score: 0.38
+done_min_box_size: 0.055
+done_min_fresh_hits: 3
+done_min_hold_s: 0.30
+false_pos_empty_frames: 4
+action_progress_timeout_s: 8.0
+action_block_ttl_s: 120.0

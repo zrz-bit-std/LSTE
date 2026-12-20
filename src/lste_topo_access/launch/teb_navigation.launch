@@ -1,4 +1,5 @@
 <launch>
+  <arg name="start_bridge_and_supervisor" default="true"/>
   <arg name="place_navigation_constraints" default="false"/>
   <!-- Production TEB stack for the online-SLAM LSTE pipeline.
        gmapping is started by online_slam_frontier.launch; this file owns only
@@ -452,7 +453,7 @@
     <param name="TebLocalPlannerROS/publish_feedback" value="true"/>
   </node>
 
-  <node pkg="lste_topo_access" type="lste_teb_goal_bridge.py"
+  <node if="$(arg start_bridge_and_supervisor)" pkg="lste_topo_access" type="lste_teb_goal_bridge.py"
         name="lste_teb_goal_bridge" output="screen">
     <param name="goal_topic" value="$(arg goal_topic)"/>
     <param name="intent_topic" value="$(arg intent_topic)"/>
@@ -523,7 +524,7 @@
   <!-- Execution-state adapter for the route planner's in-place turn
        connector. It never plans a path and passes ordinary TEB commands
        through unchanged. Its limits are read from the TEB parameters above. -->
-  <node pkg="lste_topo_access" type="lste_teb_turn_supervisor.py"
+  <node if="$(arg start_bridge_and_supervisor)" pkg="lste_topo_access" type="lste_teb_turn_supervisor.py"
         name="lste_teb_turn_supervisor" output="screen"
         respawn="true" respawn_delay="2">
     <!-- The supervisor segfaulted once (exit -11) after a normal turn release
