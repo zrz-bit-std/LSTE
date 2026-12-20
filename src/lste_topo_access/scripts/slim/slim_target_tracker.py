@@ -274,6 +274,7 @@ class TargetTracker:
             self.rays_odom,
             min_baseline_m=self.cfg.parallax_min_baseline_m,
             max_rms_m=self.cfg.triangulation_max_rms_m,
+            min_angle_deg=1.8,
         )
         if est is not None:
             est_m = odom_to_map(est.point_xy)
@@ -410,32 +411,35 @@ class TargetTracker:
             cands.sort(key=lambda item: item[0])
             return [p for _, p in cands[:4]]
 
-        # Case 2: Sighted but not yet triangulated -> prefer free along-route parallax (B4).
-        if self.sight_hits < 2 and self.last_score < 0.42:
+        # Case 2: Sighted but not yet triangulated -> close in obliquely to keep target in FOV & build parallax.
+        if self.sight_hits < 2 and self.last_score < 0.35:
             return []
         if self.last_bearing_map is None:
             return []
+        # Only ride existing exploration route if it moves roughly toward the target (keeps it in FOV) AND builds lateral baseline.
         if (
             active_route_heading is not None
             and active_route_rem_m >= 0.45
-            and abs(angle_delta(active_route_heading, self.last_bearing_map)) >= math.radians(18.0)
+            and math.radians(15.0) <= abs(angle_delta(active_route_heading, self.last_bearing_map)) <= math.radians(45.0)
         ):
-            # Current exploration path naturally builds lateral baseline; do not interrupt it.
             return []
-        if self.parallax_attempts >= 2:
+        if self.parallax_attempts >= 4:
             return []
 
         proposals: List[TargetProposal] = []
-        for sign in (1.0, -1.0):
-            ang = wrap_angle(self.last_bearing_map + sign * math.radians(45.0))
-            for step in (0.95, 0.70):
+        # Oblique approach (+-22 deg) builds parallax while closing distance; +-45 deg & straight 0 deg as fallbacks.
+        for deg_off in (22.0, -22.0, 0.0, 42.0, -42.0):
+            ang = wrap_angle(self.last_bearing_map + math.radians(deg_off))
+            for step in (1.50, 1.05, 0.75):
                 gx = robot_xy[0] + step * math.cos(ang)
                 gy = robot_xy[1] + step * math.sin(ang)
-                if grid.is_free_xy(gx, gy) and grid.clearance_at_xy(gx, gy) >= self.cfg.robot_radius + 0.15:
+                if grid.is_free_xy(gx, gy) and grid.clearance_at_xy(gx, gy) >= self.cfg.robot_radius + 0.12:
                     proposals.append(
                         TargetProposal("target_parallax", (gx, gy), self.last_bearing_map, self.track_id)
                     )
                     break
+            if len(proposals) >= 3:
+                break
         return proposals
 
 

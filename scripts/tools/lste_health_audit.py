@@ -207,7 +207,7 @@ class HealthAudit:
                 "/lste_state_node",
                 "/lste_controller_switch",
                 "/lste_cmd_vel_mux",
-                "/oc_srfc_proj",
+                "/teleop_twist_keyboard_reset",
             }
             self.expected_nodes = [n for n in self.expected_nodes if n not in legacy_replaced]
             for slim_node in ("/lste_slim_navigator", "/lste_slim_safety_mux"):

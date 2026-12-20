@@ -138,6 +138,8 @@ start_state_and_visualization_windows() {
         display_sync_mode:=$DETECTION_DISPLAY_SYNC_MODE \
         display_history_size:=$DETECTION_DISPLAY_HISTORY_SIZE \
         tracking_mode:=$DETECTION_TRACKING_MODE detector_backend:=$DETECTOR_BACKEND"
+    tmux_new_window 9 "$WS" "oc_srfc" \
+      "$WAIT_ROSCORE; roslaunch lste_oc_srfc oc_srfc_proj.launch"
     return
   fi
   tmux_new_window 6 "$WS" "score" \

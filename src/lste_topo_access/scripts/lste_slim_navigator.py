@@ -362,14 +362,23 @@ class SlimNavigatorNode:
         if wd_status == "failed":
             self.scheduler.clear_prefetch()
 
-        # Tier 1 preemption when a verified/approached target emerges during exploration.
+        # Tier 1 preemption when target is located OR repeatedly/strongly sighted during exploration.
+        wants_target_preempt = (
+            self.tracker.estimate_map_xy is not None
+            or self.tracker.sight_hits >= 2
+            or self.tracker.last_score >= 0.35
+        )
         if (
             self.executor.active is not None
             and self.executor.active.candidate.tier > 1
-            and self.tracker.estimate_map_xy is not None
+            and wants_target_preempt
         ):
+            act_h = self.executor.active.candidate.initial_heading_rad
+            act_rem = self.executor.remaining_distance((rx, ry))
             cand = self.scheduler.choose_action(
-                grid, self.topo, self.tracker, (rx, ry), ryaw, self.executor.blocked_zones, now
+                grid, self.topo, self.tracker, (rx, ry), ryaw,
+                self.executor.blocked_zones, now,
+                active_heading=act_h, active_rem_m=act_rem,
             )
             if cand is not None and cand.tier == 1:
                 self.executor.dispatch(cand, (rx, ry), ryaw, grid.epoch, now)

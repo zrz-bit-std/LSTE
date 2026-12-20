@@ -57,8 +57,20 @@ rosnode_list_snapshot() {
 }
 
 nodes_session_ready() {
-  local window node global_frontier_enabled
+  local window node global_frontier_enabled lste_kernel
   global_frontier_enabled="${GLOBAL_FRONTIER_ENABLED:-${CFG_GLOBAL_FRONTIER_ENABLED:-true}}"
+  lste_kernel="${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-legacy}}"
+  if [[ "${lste_kernel,,}" == "slim" ]]; then
+    for window in slim_nav teb_nav slim_mux health; do
+      tmux list-windows -t "=lste" -F '#{window_name}' 2>/dev/null | grep -qx "$window" || return 1
+    done
+    local node_nodes
+    node_nodes="$(rosnode_list_snapshot)"
+    for node in /lste_slim_navigator /lste_slim_safety_mux /move_base /pro3_pointcloud_to_laserscan; do
+      grep -qx "$node" <<< "$node_nodes" || return 1
+    done
+    return 0
+  fi
   for window in goal teb_nav controller_switch cmd_vel_mux health; do
     tmux list-windows -t "=lste" -F '#{window_name}' 2>/dev/null | grep -qx "$window" || return 1
   done
@@ -74,8 +86,23 @@ nodes_session_ready() {
 }
 
 all_nodes_ready() {
-  local node global_frontier_enabled
+  local node global_frontier_enabled lste_kernel
   global_frontier_enabled="${GLOBAL_FRONTIER_ENABLED:-${CFG_GLOBAL_FRONTIER_ENABLED:-true}}"
+  lste_kernel="${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-legacy}}"
+  if [[ "${lste_kernel,,}" == "slim" ]]; then
+    local required_nodes=(
+      /lste_task_node /lste_prompt_node /lste_det_node /lste_det_vis_node
+      /oc_srfc_proj /pro3_pointcloud_to_laserscan
+      /lste_slim_navigator /lste_slim_safety_mux
+      /lste_health_audit /lste_navigation_metrics /move_base
+    )
+    local node_nodes
+    node_nodes="$(rosnode_list_snapshot)"
+    for node in "${required_nodes[@]}"; do
+      grep -qx "$node" <<< "$node_nodes" || return 1
+    done
+    return 0
+  fi
   local required_nodes=(
     /lste_task_node /lste_prompt_node /lste_det_node \
     /lste_score_node /lste_state_node /lste_det_vis_node /oc_srfc_proj \
@@ -155,7 +182,9 @@ else
   wait_for_all_nodes
 fi
 
-for session in lste-env lste lste-teleop; do
+sessions=(lste-env lste)
+if [[ "${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-legacy}}" != "slim" ]]; then sessions+=(lste-teleop); fi
+for session in "${sessions[@]}"; do
   if ! tmux has-session -t "=$session" 2>/dev/null; then
     echo "[error] Required tmux session was not created: $session" >&2
     exit 1
