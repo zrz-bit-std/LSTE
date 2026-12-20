@@ -114,6 +114,17 @@ class TargetTracker:
             self.empty_frames = 0
             self.empty_viewpoints.clear()
 
+    def is_within_observe_ring(self, robot_xy: Tuple[float, float]) -> bool:
+        if self.estimate_map_xy is None:
+            return False
+        d = math.hypot(robot_xy[0] - self.estimate_map_xy[0], robot_xy[1] - self.estimate_map_xy[1])
+        return d <= self.cfg.observe_dist_max_m + 0.35
+
+    def target_bearing_from(self, robot_xy: Tuple[float, float]) -> Optional[float]:
+        if self.estimate_map_xy is not None:
+            return math.atan2(self.estimate_map_xy[1] - robot_xy[1], self.estimate_map_xy[0] - robot_xy[0])
+        return self.last_bearing_map
+
     def _is_suppressed(self, point_map: Tuple[float, float], now: float) -> bool:
         self.false_positive_zones = [z for z in self.false_positive_zones if z.expires_at > now]
         return any(math.hypot(point_map[0] - z.xy_map[0], point_map[1] - z.xy_map[1]) <= 0.85 for z in self.false_positive_zones)
@@ -324,9 +335,10 @@ class TargetTracker:
             robot_map_xy[0] - self.estimate_map_xy[0],
             robot_map_xy[1] - self.estimate_map_xy[1],
         )
-        # Require physical proximity OR clearly resolved close-range bounding box.
+        # Require multi-view triangulation (or close laser lock) + physical observation ring proximity.
+        has_triangulation = self.estimate_odom is not None
         close_enough = (dist_to_target <= self.cfg.observe_dist_max_m + 0.65) or (
-            self.last_box_max_dim >= self.cfg.done_min_box_size * 1.35 and dist_to_target <= 3.0
+            has_triangulation and self.last_score >= 0.55 and dist_to_target <= 3.0
         )
         qualifies = (
             close_enough
@@ -356,6 +368,10 @@ class TargetTracker:
             self._reset_track()
             return
         if self.reobserving:
+            t_bear = self.target_bearing_from(robot_xy)
+            if t_bear is not None and abs(angle_delta(t_bear, robot_yaw)) > math.radians(28.0):
+                # Still turning toward target; do not falsely count off-axis frames as negative evidence.
+                return
             self.empty_frames += 1
             vp = (round(robot_xy[0], 1), round(robot_xy[1], 1), round(robot_yaw * 4.0))
             if vp not in self.empty_viewpoints:

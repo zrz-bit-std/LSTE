@@ -198,9 +198,11 @@ class SlimScheduler:
 
             # 2b. Local unknown frontiers inside current Place (smooth greedy nearest + heading).
             for fr in topo.current_frontiers:
+                if math.hypot(fr.viewpoint_xy[0] - robot_xy[0], fr.viewpoint_xy[1] - robot_xy[1]) < 0.68:
+                    continue
                 if exclude_near_xy is not None and math.hypot(
                     fr.viewpoint_xy[0] - exclude_near_xy[0], fr.viewpoint_xy[1] - exclude_near_xy[1]
-                ) < 0.70:
+                ) < 0.75:
                     continue
                 if self.is_blocked(fr.viewpoint_xy, blocked_zones, now):
                     continue
@@ -288,6 +290,8 @@ class SlimScheduler:
         global_frontiers = topo._extract_frontiers(grid, grid.free_mask, place_id=0)
         best_fb: Optional[ActionCandidate] = None
         for fr in global_frontiers:
+            if math.hypot(fr.viewpoint_xy[0] - robot_xy[0], fr.viewpoint_xy[1] - robot_xy[1]) < 0.68:
+                continue
             if self.is_blocked(fr.viewpoint_xy, blocked_zones, now):
                 continue
             eval_res = self.validator.evaluate(grid, robot_xy, fr.viewpoint_xy, self.cfg.robot_radius, now)

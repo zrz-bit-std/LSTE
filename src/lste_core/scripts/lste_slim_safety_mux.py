@@ -124,11 +124,17 @@ class SafetyMuxCore:
                 self.last_smoothed_lin = 0.0
                 return 0.0, float(w), "pre_align"
 
-        # 3. Terminal visual centering (ONLY when explicitly authorized in TERMINAL_ALIGN).
+        # 3. Terminal target alignment (ONLY when explicitly authorized in TERMINAL_ALIGN).
         if intent.phase == "TERMINAL_ALIGN":
+            if abs(yaw_err) > math.radians(12.0) and all_clearance_m >= turn_min_clr:
+                w = max(-0.55, min(0.55, 1.2 * yaw_err))
+                if abs(w) < 0.18:
+                    w = math.copysign(0.18, yaw_err)
+                self.last_smoothed_lin = 0.0
+                return 0.0, float(w), "terminal_bearing_align"
             err_cx = 0.5 - intent.target_box_cx
             if abs(err_cx) > 0.16 and all_clearance_m >= turn_min_clr:
-                w = max(-0.45, min(0.45, 1.2 * err_cx))
+                w = max(-0.40, min(0.40, 1.1 * err_cx))
                 self.last_smoothed_lin = 0.0
                 return 0.0, float(w), "terminal_visual_align"
             self.last_smoothed_lin = 0.0

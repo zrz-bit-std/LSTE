@@ -395,9 +395,17 @@ class SlimNavigatorNode:
                     self.executor.dispatch(succ, (rx, ry), ryaw, grid.epoch, now, is_hot_handoff=True)
                     self.scheduler.clear_prefetch()
 
-            if self.executor.active is not None and self.executor.check_arrival((rx, ry)):
+            # Enter TERMINAL_ALIGN as soon as we reach the observation ring of a located target.
+            if (
+                self.tracker.is_within_observe_ring((rx, ry))
+                and self.executor.active.candidate.kind in ("target_approach", "target_parallax")
+            ):
+                self.tracker.begin_terminal_reobserve()
+                self.executor.clear_active()
+            elif self.executor.active is not None and self.executor.check_arrival((rx, ry)):
                 if self.executor.active.candidate.kind == "target_approach":
                     self.tracker.begin_terminal_reobserve()
+                    self.executor.clear_active()
                 elif self.executor.active.candidate.kind == "target_parallax":
                     self.tracker.parallax_attempts += 1
                     self.executor.clear_active()
@@ -450,7 +458,11 @@ class SlimNavigatorNode:
         phase = "DONE" if done else self.executor.motion_phase(self.tracker.reobserving)
         init_yaw = ryaw
         seq_id = 0
-        if self.executor.active is not None:
+        if phase == "TERMINAL_ALIGN":
+            tb = self.tracker.target_bearing_from((rx, ry))
+            if tb is not None:
+                init_yaw = tb
+        elif self.executor.active is not None:
             init_yaw = self.executor.active.candidate.initial_heading_rad
             seq_id = self.executor.active.seq_id
         # B5 visibility-aware speed scaling: gently slow down while sighting small unlocated targets.

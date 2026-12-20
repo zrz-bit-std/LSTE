@@ -49,9 +49,9 @@ sight_min_score: 0.20
 parallax_min_baseline_m: 0.20
 triangulation_max_rms_m: 0.20
 observe_dist_min_m: 0.85
-observe_dist_max_m: 1.50
+observe_dist_max_m: 1.85
 done_min_score: 0.38
-done_min_box_size: 0.055
+done_min_box_size: 0.030
 done_min_fresh_hits: 3
 done_min_hold_s: 0.30
 false_pos_empty_frames: 4

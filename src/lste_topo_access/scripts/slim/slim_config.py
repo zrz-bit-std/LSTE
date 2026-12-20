@@ -61,9 +61,9 @@ class SlimConfig:
     parallax_min_baseline_m: float = 0.20
     triangulation_max_rms_m: float = 0.20
     observe_dist_min_m: float = 0.85
-    observe_dist_max_m: float = 1.50
+    observe_dist_max_m: float = 1.85
     done_min_score: float = 0.38
-    done_min_box_size: float = 0.055
+    done_min_box_size: float = 0.030
     done_min_fresh_hits: int = 3
     done_min_hold_s: float = 0.30
     false_pos_empty_frames: int = 4
