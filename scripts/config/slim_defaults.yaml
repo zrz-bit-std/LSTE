@@ -11,7 +11,7 @@ max_angular_speed: 0.80
 brake_decel: 0.60
 brake_min_gap: 0.45
 xy_goal_tolerance: 0.50
-pre_align_enter_deg: 80.0
+pre_align_enter_deg: 90.0
 pre_align_exit_deg: 25.0
 angular_deadband: 0.02
 forward_only: true

@@ -289,5 +289,47 @@ class TestTargetTrackerAndSafetyMux(unittest.TestCase):
             self.assertGreaterEqual(math.hypot(cand.goal_xy[0] - gx, cand.goal_xy[1] - (gy - 0.30)), 0.65)
 
 
+    def test_terminal_reobserve_timeout_and_large_close_confirm(self):
+        cfg = SlimConfig()
+        tracker = TargetTracker(cfg)
+        sem = TaskSemantics.from_fields("plant", "plant")
+        target = (2.2, 0.0)
+        # First triangulate with strong peak score (0.72)
+        for i, (ox, oy) in enumerate(((0.0, 0.0), (0.0, 0.3), (0.0, 0.6))):
+            t = 30.0 + i * 0.2
+            dx, dy = target[0] - ox, target[1] - oy
+            n = math.hypot(dx, dy)
+            tracker.ingest_frame(
+                det_stamp=t, now=t + 0.05,
+                target_dets=[DetectionItem("plant", 0.72, 0.5, 0.4, 0.10, 0.10)],
+                env_dets=[], sem=sem,
+                ray_projector_odom=lambda d, s, ox=ox, oy=oy, dx=dx, dy=dy, n=n: ((ox, oy), (dx / n, dy / n)),
+                odom_to_map=lambda xy: xy,
+                robot_map_xy=(ox, oy), robot_map_yaw=0.0,
+            )
+        self.assertEqual(tracker.state, TargetTracker.STATE_LOCATED)
+        tracker.begin_terminal_reobserve(now=31.0)
+        # Stationary close-up with large 16% box and slightly dipped score (0.23) confirms after 5 fresh frames
+        for i in range(5):
+            t = 31.2 + i * 0.15
+            tracker.ingest_frame(
+                det_stamp=t, now=t + 0.05,
+                target_dets=[DetectionItem("plant", 0.23, 0.55, 0.36, 0.13, 0.16)],
+                env_dets=[], sem=sem,
+                ray_projector_odom=lambda d, s: ((0.0, 0.6), (1.0, 0.0)),
+                odom_to_map=lambda xy: xy,
+                robot_map_xy=(0.0, 0.6), robot_map_yaw=0.0,
+            )
+        self.assertTrue(tracker.is_done())
+
+        # Verify bounded 4.5s timeout exits reobserving cleanly even without empty frames
+        tr2 = TargetTracker(cfg)
+        tr2.state = TargetTracker.STATE_APPROACH
+        tr2.begin_terminal_reobserve(now=50.0)
+        self.assertFalse(tr2.tick_reobserve_timeout(53.0))
+        self.assertTrue(tr2.tick_reobserve_timeout(55.0))
+        self.assertFalse(tr2.reobserving)
+
+
 if __name__ == "__main__":
     unittest.main()

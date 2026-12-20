@@ -359,9 +359,9 @@ class SlimScheduler:
         if allow_defer and turn > math.radians(self.cfg.room_turn_defer_deg) and combined_s < -0.05:
             portal.deferred = True
             return None
-        sem_gain = 1.0 + max(0.0, combined_s) * 3.5 + min(0.0, combined_s) * 0.90
+        sem_gain = 1.0 + max(0.0, combined_s) * 4.5 + min(0.0, combined_s) * 0.90
         sem_gain = max(0.20, sem_gain)
-        est_time = (plen / max(0.2, self.cfg.max_linear_speed)) + 1.6 * (turn / max(0.3, self.cfg.max_angular_speed)) + 1.5
+        est_time = (plen / max(0.2, self.cfg.max_linear_speed)) + 1.3 * (turn / max(0.3, self.cfg.max_angular_speed)) + 0.6
         portal_yaw = math.atan2(portal.geom.normal_xy[1], portal.geom.normal_xy[0])
         return ActionCandidate(
             tier=tier,

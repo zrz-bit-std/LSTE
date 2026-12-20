@@ -68,6 +68,7 @@ class TargetTracker:
         self.last_box_cx: float = 0.5
         self.last_box_max_dim: float = 0.0
         self.last_score: float = 0.0
+        self.peak_score: float = 0.0
         self.last_det_stamp: float = -1.0
         self.last_seen_time: float = -1.0
         self.sight_hits: int = 0
@@ -79,6 +80,8 @@ class TargetTracker:
 
         # Terminal negative-evidence false-positive suppression
         self.reobserving: bool = False
+        self.reobserve_started_at: Optional[float] = None
+        self.close_large_stamps: List[float] = []
         self.empty_frames: int = 0
         self.empty_viewpoints: List[Tuple[float, float, float]] = []
         self.false_positive_zones: List[FalsePositiveZone] = []
@@ -108,11 +111,25 @@ class TargetTracker:
             return 1
         return 0
 
-    def begin_terminal_reobserve(self) -> None:
+    def begin_terminal_reobserve(self, now: float = 0.0) -> None:
         if self.state in (self.STATE_LOCATED, self.STATE_APPROACH) and not self.reobserving:
             self.reobserving = True
+            self.reobserve_started_at = now if now > 0.0 else None
             self.empty_frames = 0
             self.empty_viewpoints.clear()
+
+    def tick_reobserve_timeout(self, now: float) -> bool:
+        """Hard 4.5s upper bound on TERMINAL_ALIGN stare; returns True if exited."""
+        if not self.reobserving:
+            return False
+        if self.reobserve_started_at is None:
+            self.reobserve_started_at = now
+            return False
+        if (now - self.reobserve_started_at) >= 4.5:
+            self.reobserving = False
+            self.reobserve_started_at = None
+            return True
+        return False
 
     def is_within_observe_ring(self, robot_xy: Tuple[float, float]) -> bool:
         if self.estimate_map_xy is None:
@@ -152,7 +169,10 @@ class TargetTracker:
         self.parallax_attempts = 0
         self.confirm_stamps.clear()
         self.confirm_first_time = None
+        self.peak_score = 0.0
         self.reobserving = False
+        self.reobserve_started_at = None
+        self.close_large_stamps.clear()
         self.empty_frames = 0
         self.empty_viewpoints.clear()
         self._a6_detected_emitted = False
@@ -263,6 +283,8 @@ class TargetTracker:
         self.last_box_cx = float(best_det.cx)
         self.last_box_max_dim = max(float(best_det.w), float(best_det.h))
         self.last_score = float(best_det.score)
+        if self.last_score > self.peak_score:
+            self.peak_score = self.last_score
         self.last_seen_time = now
         self.sight_hits += 1
         self.empty_frames = 0
@@ -346,6 +368,25 @@ class TargetTracker:
             and self.last_box_max_dim >= self.cfg.done_min_box_size
             and (now - det_stamp) <= 0.75
         )
+        # Secondary confirmation for large close objects (e.g. plant/ladder) whose score dips slightly
+        # when stationary up-close despite prior high-confidence (>=0.50) multi-view triangulation.
+        if (
+            has_triangulation
+            and self.peak_score >= 0.50
+            and close_enough
+            and self.last_box_max_dim >= 0.08
+            and self.last_score >= self.cfg.sight_min_score
+            and (now - det_stamp) <= 0.75
+        ):
+            if not self.close_large_stamps or det_stamp > self.close_large_stamps[-1]:
+                self.close_large_stamps.append(det_stamp)
+            self.close_large_stamps = [t for t in self.close_large_stamps if (det_stamp - t) <= 4.0]
+            if len(self.close_large_stamps) >= 5 and (self.close_large_stamps[-1] - self.close_large_stamps[0]) >= 0.40:
+                self.state = self.STATE_DONE
+                if self._a6_verified_emitted:
+                    self._emit_a6("target_semantic_reached", now, {"dist_m": round(dist_to_target, 3), "mode": "triangulated_large_close"})
+                return
+
         if not qualifies:
             return
         if not self.confirm_stamps or det_stamp > self.confirm_stamps[-1]:

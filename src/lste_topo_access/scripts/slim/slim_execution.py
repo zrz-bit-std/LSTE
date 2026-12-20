@@ -107,7 +107,7 @@ class SlimExecutionController:
             return False
         rem = self.remaining_distance(robot_xy)
         # Trigger slightly outside xy_goal_tolerance (0.50m) so TEB never stops at terminal_hold.
-        if rem > max(0.68, self.cfg.xy_goal_tolerance + 0.18):
+        if rem > max(0.85, self.cfg.xy_goal_tolerance + 0.35):
             return False
         # Verify heading continuity and immediate corridor clearance on latest map.
         turn_delta = abs(angle_delta(successor.initial_heading_rad, robot_yaw))

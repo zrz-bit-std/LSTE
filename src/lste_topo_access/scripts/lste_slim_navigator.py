@@ -376,6 +376,10 @@ class SlimNavigatorNode:
         )
         if wd_status == "failed":
             self.scheduler.clear_prefetch()
+        if self.tracker.tick_reobserve_timeout(now):
+            # Exited bounded 4.5s terminal stare without confirming -> block current vantage briefly & re-select.
+            self.executor.block_point((rx, ry), now, ttl=25.0)
+            self.scheduler.clear_prefetch()
 
         # Tier 1 preemption when target is located OR repeatedly/strongly sighted during exploration.
         wants_target_preempt = (
@@ -415,11 +419,11 @@ class SlimNavigatorNode:
                 self.tracker.is_within_observe_ring((rx, ry))
                 and self.executor.active.candidate.kind in ("target_approach", "target_parallax")
             ):
-                self.tracker.begin_terminal_reobserve()
+                self.tracker.begin_terminal_reobserve(now)
                 self.executor.clear_active()
             elif self.executor.active is not None and self.executor.check_arrival((rx, ry)):
                 if self.executor.active.candidate.kind == "target_approach":
-                    self.tracker.begin_terminal_reobserve()
+                    self.tracker.begin_terminal_reobserve(now)
                     self.executor.clear_active()
                 elif self.executor.active.candidate.kind == "target_parallax":
                     self.tracker.parallax_attempts += 1

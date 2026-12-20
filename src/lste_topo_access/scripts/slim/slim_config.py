@@ -23,7 +23,7 @@ class SlimConfig:
     brake_decel: float = 0.60
     brake_min_gap: float = 0.45
     xy_goal_tolerance: float = 0.50
-    pre_align_enter_deg: float = 80.0
+    pre_align_enter_deg: float = 90.0
     pre_align_exit_deg: float = 25.0
     angular_deadband: float = 0.02
     forward_only: bool = True
