@@ -121,4 +121,5 @@ class GoalManagerRosInterfacesMixin:
                 self.fixed_goal_click_topic, PoseStamped, self.on_fixed_goal_click, queue_size=1,
             )
 
-        self.timer = rospy.Timer(rospy.Duration(0.2), self.on_timer)  # 5Hz
+        _b2_tick = __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1"
+        self.timer = rospy.Timer(rospy.Duration(0.08 if _b2_tick else 0.2), self.on_timer)

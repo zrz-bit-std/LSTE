@@ -1179,7 +1179,11 @@ class GlobalFrontierPlanningSnapshotMixin:
         needs_planning = (
             self.recovery_pending_route_id == self.active_route_id
             or self.prefetched_frontier is not None
-            or active_distance <= self.prefetch_distance
+            or active_distance <= (
+                self._b1_prefetch_horizon()
+                if callable(getattr(self, "_b1_prefetch_horizon", None))
+                else self.prefetch_distance
+            )
             or command_distance <= self.waypoint_release_radius
             # In persistent mode the controller owns the failure terminal,
             # but that must not disable the stall clock itself: a controller
@@ -1191,10 +1195,22 @@ class GlobalFrontierPlanningSnapshotMixin:
                 and now - self.active_progress_time >= self.stall_timeout
             )
         )
-        return (
-            not needs_planning
-            and now - self.last_planning_wall < self.planning_period
-        )
+        if not needs_planning:
+            return now - self.last_planning_wall < self.planning_period
+        _b2_fast = getattr(self, "newgen_b2", __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1")
+        if (
+            _b2_fast
+            and self.recovery_pending_route_id != self.active_route_id
+            and command_distance > self.waypoint_release_radius
+            and active_distance > self.waypoint_release_radius
+            and not (
+                self.active_progress_time > 0.0
+                and now - self.active_progress_time >= self.stall_timeout
+            )
+            and now - self.last_planning_wall < 0.35
+        ):
+            return True
+        return False
 
     def build_frontier_planning_snapshot(
         self, message, robot_map, robot_yaw_map, now,

@@ -385,6 +385,13 @@ class GlobalFrontierRouteStateMixin:
         self.prefetched_work_item_id = None
         self.prefetched_work_item_match = None
         self.prefetched_work_item_support_cells = 0
+        self.prefetched_map_epoch = None
+        self.prefetched_place_id = None
+        self.prefetched_source_route_id = None
+        self.prefetched_created_ros = None
+        self.prefetched_navfn_validated_ros = None
+        self.prefetched_expires_ros = None
+        self.prefetched_structural_revision = None
 
     @staticmethod
     def controller_release_requires_ack(route_id, action_generation, terminal_received):

@@ -1,5 +1,9 @@
 """Normal frontier-route execution after a route lease is active."""
 
+from collections import deque
+import os
+import time
+
 import rospy
 
 
@@ -48,11 +52,21 @@ class GlobalFrontierExecutionActiveRouteMixin:
         """Cache a successor and return it only after a safe early handoff."""
         route_graph = snapshot.route_graph
         map_context = snapshot.map_context
-        if not getattr(self, "graph_route_planner_enabled", False):
-            # The legacy selector owns successor prefetching. The durable graph
-            # method selects its next obligation at the terminal boundary;
-            # running both selectors here repeatedly scans the full frontier
-            # while the graph lifecycle correctly defers cross-Place handoff.
+        owns_auth = getattr(self, "portal_authentication_owns_navigation", None)
+        auth_busy = bool(callable(owns_auth) and owns_auth())
+        tx = getattr(self, "portal_transaction", None)
+        b1_enabled = getattr(self, "newgen_b1", os.getenv("LSTE_NEWGEN_B1", "1") == "1")
+        graph_mode = bool(getattr(self, "graph_route_planner_enabled", False))
+        safe_b1_graph = (
+            b1_enabled
+            and str(getattr(self, "active_route_kind", "frontier_endpoint")) == "frontier_endpoint"
+            and not auth_busy
+            and not bool(tx is not None and getattr(tx, "active", False))
+            and not bool(getattr(self, "target_region_claim_active", False))
+        )
+        allow_prefetch = (not auth_busy if b1_enabled else True) and (not graph_mode or safe_b1_graph)
+        if allow_prefetch:
+            _t0 = time.monotonic()
             self.prefetch_active_route_successor(
                 snapshot.message,
                 route_graph.strict_steps,
@@ -74,6 +88,12 @@ class GlobalFrontierExecutionActiveRouteMixin:
                 y,
                 observation.distance,
             )
+            _dt_ms = (time.monotonic() - _t0) * 1000.0
+            if _dt_ms >= 5.0:
+                durs = getattr(self, "_b1_plan_durations", None)
+                if durs is None:
+                    durs = self._b1_plan_durations = deque(maxlen=12)
+                durs.append(_dt_ms / 1000.0)
         early_promoted = self.try_early_prefetch_promotion(
             snapshot.message,
             route_graph.route_steps,

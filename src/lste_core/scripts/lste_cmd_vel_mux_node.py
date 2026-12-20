@@ -19,8 +19,10 @@ except ImportError:
     LsteState = None
 
 from lste_cmd_vel_visual_align import (
+    SmoothSpeedGovernor,
     TargetVisualAlignController,
     alignment_authorized,
+    compute_swept_scan_metrics,
     state_speed_ceiling,
 )
 from utils.route_ownership import normalize_ownership, graph_route_admission_error
@@ -33,6 +35,14 @@ class CmdVelMuxNode:
         self.last_valid_output = None
         self.parallax_direction = os.getenv("LSTE_NEWGEN_A1", "1") == "1"
         self.parallax_linear = os.getenv("LSTE_NEWGEN_A1_LINEAR", "1") == "1"
+        self.newgen_b2 = os.getenv("LSTE_NEWGEN_B2", "1") == "1"
+        self.newgen_b4 = os.getenv("LSTE_NEWGEN_B4", "1") == "1"
+        self.newgen_b5 = os.getenv("LSTE_NEWGEN_B5", "1") == "1"
+        self.smooth_governor = SmoothSpeedGovernor()
+        self.scan_metrics = None
+        self.b5_last_det_stamp = None
+        self.b5_last_det_rx_wall = None
+        self.b5_valid_det_hits = 0
         self.mode = str(rospy.get_param("~initial_mode", "teb")).strip().lower()
         if self.mode not in ("sappo", "teleop", "teb"):
             self.mode = "teb"
@@ -129,7 +139,7 @@ class CmdVelMuxNode:
         self.scan_side_max = 0.0
         self.lste_state = 0
         self.odom_yaw = None
-        self.visual_align = TargetVisualAlignController()
+        self.visual_align = TargetVisualAlignController(yield_on_turn=self.newgen_b4)
         self.explicit_alignment = self.parallax_direction and os.getenv(
             "LSTE_NEWGEN_A1_PHASES", "0") == "1"
         self.alignment_grant = {}
@@ -349,9 +359,23 @@ class CmdVelMuxNode:
                 self.visual_align.record_detection(data.get("cx"), stamp, self.odom_yaw)
 
     def on_detections(self, message):
+        dets = getattr(message, "target_dets", None) or ()
+        try:
+            _now_t = rospy.get_time()
+            _st = float(message.header.stamp.to_sec())
+        except Exception:
+            _now_t = None
+            _st = 0.0
+        with self.lock:
+            if _st > 0.0:
+                self.b5_last_det_stamp = _st
+            self.b5_last_det_rx_wall = _now_t
+            if dets:
+                self.b5_valid_det_hits = min(10, int(getattr(self, "b5_valid_det_hits", 0)) + 1)
+            else:
+                self.b5_valid_det_hits = max(0, int(getattr(self, "b5_valid_det_hits", 0)) - 1)
         if getattr(self, "explicit_alignment", False):
             return
-        dets = getattr(message, "target_dets", None) or ()
         if not dets:
             return
         best = max(dets, key=lambda d: float(getattr(d, "score", 0.0) or 0.0))
@@ -374,14 +398,22 @@ class CmdVelMuxNode:
                 elif math.radians(65.0) <= abs(angle) <= math.radians(105.0) and value < 15.0:
                     side_max = max(side_max, float(value))
             angle += float(message.angle_increment)
+        metrics = (
+            compute_swept_scan_metrics(
+                message.ranges, message.angle_min, message.angle_increment
+            )
+            if getattr(self, "newgen_b5", False) else None
+        )
         with self.lock:
             self.scan_forward_min = forward
             self.scan_side_max = side_max
+            if metrics is not None:
+                self.scan_metrics = metrics
             stamp = message.header.stamp.to_sec()
             self.scan_stamp = stamp if stamp > 0.0 else None
             self.scan_received_time = rospy.get_time()
 
-    def _governed_linear(self, linear):
+    def _governed_linear(self, linear, angular_z=0.0):
         """Cap forward speed by the braking distance available ahead.
 
         Uses the standard kinematic stopping bound: from speed v the robot
@@ -389,24 +421,58 @@ class CmdVelMuxNode:
         the robot can always halt before the nearest obstacle it can see, no
         matter what upstream layer commanded the motion.
         """
+        self._last_b5_info = None
         if linear <= 0.0:
             return linear, None, "not_forward"
         with self.lock:
             clearance = self.scan_forward_min
             lste_state = getattr(self, "lste_state", 0)
             side_max = float(getattr(self, "scan_side_max", 0.0) or 0.0)
-        junction_open = (
-            getattr(self, "junction_slowdown_enabled", False)
-            and side_max >= float(getattr(self, "junction_side_opening_range", 2.80))
-        )
-        effective_max = state_speed_ceiling(
-            lste_state,
-            self.governor_max_speed,
-            getattr(self, "sus_max_speed", 0.58),
-            getattr(self, "locked_max_speed", 0.40),
-            junction_opening=junction_open,
-            junction_max_speed=getattr(self, "junction_max_speed", 0.42),
-        )
+            metrics = getattr(self, "scan_metrics", None)
+        if getattr(self, "newgen_b5", False) and metrics is not None:
+            turning = abs(float(angular_z or 0.0)) > 0.25
+            corridor = metrics["corridor_turn"] if turning else metrics["corridor_straight"]
+            swept = min(corridor, metrics["nose_min"])
+            clearance = swept
+            now_t = rospy.get_time()
+            with self.lock:
+                det_st = getattr(self, "b5_last_det_stamp", None)
+                det_hits = int(getattr(self, "b5_valid_det_hits", 0) or 0)
+            det_age = (None if det_st is None else max(0.0, float(now_t) - float(det_st)))
+            abs_w = abs(float(angular_z or 0.0))
+            est_vis_win = (
+                min(4.0, (0.78 / abs_w) if abs_w > 0.15 else (swept / max(0.25, float(linear))))
+                if math.isfinite(swept) else None
+            )
+            effective_max, b5_info = self.smooth_governor.evaluate(
+                now_t,
+                lste_state,
+                self.governor_max_speed,
+                getattr(self, "sus_max_speed", 0.58),
+                getattr(self, "locked_max_speed", 0.40),
+                swept,
+                metrics["left_min"],
+                metrics["right_min"],
+                metrics["side_max"],
+                angular_z=angular_z,
+                det_age_s=det_age,
+                valid_det_hits=det_hits,
+                est_visible_window_s=est_vis_win,
+            )
+            self._last_b5_info = b5_info
+        else:
+            junction_open = (
+                getattr(self, "junction_slowdown_enabled", False)
+                and side_max >= float(getattr(self, "junction_side_opening_range", 2.80))
+            )
+            effective_max = state_speed_ceiling(
+                lste_state,
+                self.governor_max_speed,
+                getattr(self, "sus_max_speed", 0.58),
+                getattr(self, "locked_max_speed", 0.40),
+                junction_opening=junction_open,
+                junction_max_speed=getattr(self, "junction_max_speed", 0.42),
+            )
         if not math.isfinite(clearance) or clearance <= 0.0:
             if linear > effective_max:
                 return effective_max, effective_max, "state_speed_limited"
@@ -558,8 +624,11 @@ class CmdVelMuxNode:
                 governed.angular.z = wz
                 filter_reason = align_reason
         governed.linear.x, governor_limit, governor_reason = self._governed_linear(
-            float(governed.linear.x)
+            float(governed.linear.x), float(governed.angular.z)
         )
+        b5_info = getattr(self, "_last_b5_info", None)
+        if b5_info is not None:
+            command_identity = dict(command_identity or {}, b5=b5_info)
         if (source == "teb" and command_identity and command_identity.get("active_action")
                 and not command_identity.get("uninstalled_stop")):
             self.last_valid_output = {
@@ -1021,6 +1090,26 @@ class CmdVelMuxNode:
             # gives the vehicle an in-place turn without changing the planner.
             command.linear.x = 0.0
             filter_reason = "forward_only_reverse_clamp"
+            # B2 open-space arc conversion: during exploration routes with wide
+            # forward clearance, convert a pure reverse-clamped spin into a
+            # gentle forward arc (always bounded by the hard braking governor).
+            if (
+                getattr(self, "newgen_b2", False)
+                and abs(float(command.angular.z)) >= 0.35
+                and isinstance(command_identity, dict)
+                and str(command_identity.get("active_intent_source") or "") == "global_slam_frontier"
+                and str(command_identity.get("active_route_kind") or command_identity.get("route_kind") or "") in ("frontier_endpoint", "portal_transition", "")
+                and str(command_identity.get("state") or "") == "PASS_THROUGH"
+            ):
+                with self.lock:
+                    _m = getattr(self, "scan_metrics", None)
+                    _fwd = min(_m["corridor_turn"], _m["nose_min"]) if _m is not None else float(self.scan_forward_min)
+                if math.isfinite(_fwd) and _fwd >= 1.15:
+                    _decel = max(0.2, float(getattr(self, "governor_max_decel", 0.8) or 0.8))
+                    _gap = float(getattr(self, "governor_safety_gap", 0.45) or 0.45)
+                    _brake = math.sqrt(2.0 * _decel * max(0.0, _fwd - _gap))
+                    command.linear.x = min(0.18, 0.5 * _brake)
+                    filter_reason = "b2_open_arc_turn"
             # A negative first sample is TEB's way of entering a turn when
             # forward motion is infeasible. The next points already contain
             # the turn, so use that fresh planner intent to avoid one zero

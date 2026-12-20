@@ -420,7 +420,10 @@ class TebGoalBridgeMissionRuntimeMixin:
             or self.active_feedback_distance is None
             or self.active_feedback_distance
             > (
-                self.persistent_frontier_lookahead_trigger_distance
+                max(self.persistent_frontier_lookahead_trigger_distance, 1.45)
+                if (self.persistent_frontier_lookahead_handoff_enabled
+                    and getattr(self, "newgen_b2", __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1"))
+                else self.persistent_frontier_lookahead_trigger_distance
                 if self.persistent_frontier_lookahead_handoff_enabled
                 else self.frontier_observation_completion_radius
             )

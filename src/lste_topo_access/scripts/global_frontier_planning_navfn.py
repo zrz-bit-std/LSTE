@@ -43,6 +43,7 @@ class GlobalFrontierPlanningNavfnMixin:
         self._isolate_validation = os.getenv("LSTE_NEWGEN_A3", "1") == "1"
         self._navfn_validation_pending = set()
         self._navfn_validation_results = {}
+        self._navfn_waiters = {}
         self._navfn_validation_worker = threading.Thread(
             target=self._navfn_validation_worker_loop,
             name="lste-navfn-validation",
@@ -62,10 +63,19 @@ class GlobalFrontierPlanningNavfnMixin:
 
     def _navfn_validation_key(self, robot_map, goal_xy, frame_id):
         """Return an endpoint identity stable across tiny odometry updates."""
+        rx = self._navfn_validation_number(robot_map[0], 1)
+        ry = self._navfn_validation_number(robot_map[1], 1)
+        if (
+            os.getenv("LSTE_NEWGEN_B1", "1") == "1"
+            and getattr(self, "active_frontier", None) is not None
+            and rx is not None and ry is not None
+        ):
+            rx = round(rx * 2.0) / 2.0
+            ry = round(ry * 2.0) / 2.0
         return (
             str(frame_id or "map").strip().lstrip("/") or "map",
-            self._navfn_validation_number(robot_map[0], 1),
-            self._navfn_validation_number(robot_map[1], 1),
+            rx,
+            ry,
             # Navfn and the SLAM/costmap projections are quantized at the map
             # resolution. Keeping two decimal places made a harmless one-cell
             # reprojection look like a brand-new identity every cycle.
@@ -124,6 +134,13 @@ class GlobalFrontierPlanningNavfnMixin:
                         "completed_wall": now_for(self),
                     }
                 completed_wall = now_for(self)
+                waiters = getattr(self, "_navfn_waiters", None)
+                if waiters is not None:
+                    with self._navfn_validation_lock:
+                        waiter = waiters.pop(key, None)
+                    if waiter is not None:
+                        waiter[1].append((completed_wall, result))
+                        waiter[0].set()
                 lifecycle = getattr(self, "lifecycle_manager", None)
                 if lifecycle is not None:
                     accepted = lifecycle.enqueue_type(
@@ -656,8 +673,28 @@ class GlobalFrontierPlanningNavfnMixin:
                     goal_xy[1],
                 )
         if cached is None:
-            self.navfn_last_validation_state = "pending"
-            return None
+            if (
+                os.getenv("LSTE_NEWGEN_B2", "1") == "1"
+                and getattr(self, "lifecycle_manager", None) is not None
+            ):
+                ev = threading.Event()
+                box = []
+                with self._navfn_validation_lock:
+                    waiters = getattr(self, "_navfn_waiters", None)
+                    if waiters is None:
+                        waiters = self._navfn_waiters = {}
+                    waiters[key] = (ev, box)
+                ev.wait(0.05)
+                with self._navfn_validation_lock:
+                    waiters.pop(key, None)
+                    if box:
+                        if not self._isolate_validation or payload.get("transaction_id") == self._navfn_validation_transaction:
+                            self._navfn_validation_results[key] = box[0]
+                            self._navfn_validation_pending.discard(key)
+                            cached = box[0]
+            if cached is None:
+                self.navfn_last_validation_state = "pending"
+                return None
         result, consumed = self._consume_navfn_validation_result(key, payload)
         if not consumed:
             self.navfn_last_validation_state = "pending"

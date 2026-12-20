@@ -940,7 +940,7 @@ class TebGoalBridgeActionHealthMixin:
             route_id,
         )
         self.frontier_lease_released_reason = str(reason)
-        self._commit_termination(
+        termination = self._commit_termination(
             "frontier_controller_release",
             source_goal=getattr(self, "last_dispatched_goal", None),
             action_contract=release_contract,
@@ -948,19 +948,34 @@ class TebGoalBridgeActionHealthMixin:
             publish_terminal=False,
             arm_watchdog=False,
         )
+        # If the predecessor contract was already terminated (e.g., by a
+        # lookahead/curve handoff) and a newer live move_base action (such as
+        # ctx_pair_follow or target_follow) is already active, do not wipe out
+        # that live action's health/identity state when ACKing the old release.
+        _release_gen = int(release_identity.get("action_generation", 0) or 0)
+        _live_gen = int(getattr(self, "active_action_generation", 0) or 0)
+        _preserve_live_action = bool(
+            not (isinstance(termination, dict) and termination.get("committed", False))
+            and bool(self.action_active)
+            and (
+                (_release_gen > 0 and _live_gen > 0 and _live_gen != _release_gen)
+                or active_source != "global_slam_frontier"
+            )
+        )
         # This method is the Bridge-side application of the upstream semantic
         # release request. The transport prepare may remain pending until
         # MoveBase reports terminal, but the separate semantic tombstone has
         # already been consumed and must not block the successor indefinitely.
         self.pending_lease_release_contract = None
-        self.handoff_requested = False
         self.frontier_observation_completion_pending = None
         self.frontier_continuous_prefetch_handoff_pending = None
-        self._clear_target_failure_locked("frontier_route_unavailable")
-        self._clear_action_health_locked()
-        self._clear_failed_route_lease_locked()
-        self.last_result_status = GoalStatus.PREEMPTED
-        self.last_result_monotonic = now_for(self)
+        if not _preserve_live_action:
+            self.handoff_requested = False
+            self._clear_target_failure_locked("frontier_route_unavailable")
+            self._clear_action_health_locked()
+            self._clear_failed_route_lease_locked()
+            self.last_result_status = GoalStatus.PREEMPTED
+            self.last_result_monotonic = now_for(self)
         self._remember_released_action_key_locked(release_key, reason)
         self.publish_bridge_status(
             "controller_lease_released",

@@ -81,6 +81,7 @@ class GlobalFrontierSelectionPlannerMixin:
         selection_tier="strict_clearance", route_anchor_xy=None,
         score_path_from_steps=False, components=None, allowed_region_tiers=None,
         allow_portal_transitions=False, graph_route_planning=True,
+        prefetch_mode=False,
     ):
         """Select a local endpoint or one deliberate doorway transition."""
         self.last_frontier_decision = None
@@ -292,10 +293,23 @@ class GlobalFrontierSelectionPlannerMixin:
         rehydrate_work = getattr(
             self, "pending_local_work_item_candidates", None,
         )
-        if rehydrate_work is not None and graph_route_planning:
-            rehydrated_candidates.extend(
-                rehydrate_work(request, context, frontier, approach_cells)
-            )
+        if rehydrate_work is not None and (graph_route_planning or prefetch_mode):
+            if prefetch_mode and not graph_route_planning:
+                _saved_wi_id = getattr(self, "graph_route_work_item_id", None)
+                _saved_wi_filter = getattr(self, "graph_route_work_item_filter", None)
+                self.graph_route_work_item_id = None
+                self.graph_route_work_item_filter = None
+                try:
+                    rehydrated_candidates.extend(
+                        rehydrate_work(request, context, frontier, approach_cells)
+                    )
+                finally:
+                    self.graph_route_work_item_id = _saved_wi_id
+                    self.graph_route_work_item_filter = _saved_wi_filter
+            else:
+                rehydrated_candidates.extend(
+                    rehydrate_work(request, context, frontier, approach_cells)
+                )
         if getattr(self, "planning_should_preempt", lambda: False)():
             return None
         rehydrate_probes = getattr(self, "pending_portal_probe_candidates", None)
@@ -710,6 +724,44 @@ class GlobalFrontierSelectionPlannerMixin:
             # controller ownership boundary and must only be emitted by the
             # exhausted graph invalidation path.
             return None
+        if prefetch_mode and getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
+            # B1 prefetch: select the next legal same-Place local/adjacent
+            # successor (excluding the currently active WorkItem and endpoint)
+            # without letting revisit memory-tier filters hide valid WorkItems.
+            active_wi = getattr(self, "active_work_item_id", None)
+            active_xy = getattr(self, "active_goal_map", None)
+            if active_xy is None and getattr(self, "active_frontier", None) is not None:
+                active_xy = (float(self.active_frontier[2]), float(self.active_frontier[3]))
+            pool_cands = list(frontier_decision_candidates)
+            seen_ids = {getattr(c, "candidate_id", None) for c in pool_cands}
+            for c in graph_obligation_candidates:
+                cid = getattr(c, "candidate_id", None)
+                if cid not in seen_ids:
+                    pool_cands.append(c)
+                    seen_ids.add(cid)
+            def _not_active(c):
+                if active_wi is not None and getattr(c, "work_item_id", None) == active_wi:
+                    return False
+                r = getattr(c, "route", None)
+                if active_xy is not None and r is not None and len(r) >= 4:
+                    if math.hypot(float(r[2]) - float(active_xy[0]), float(r[3]) - float(active_xy[1])) < 0.75:
+                        return False
+                return True
+            same_place_cands = [
+                c for c in pool_cands
+                if getattr(c, "place_hops", 0) in (None, 0) and _not_active(c)
+            ]
+            if not same_place_cands:
+                same_place_cands = [c for c in pool_cands if _not_active(c)]
+            if same_place_cands:
+                selected = self._select_frontier_decision_candidate(
+                    same_place_cands,
+                    (ACTION_ADJACENT, ACTION_LOCAL, ACTION_PROBE),
+                    request,
+                    durable_work_item=True,
+                )
+                if selected is not None:
+                    return selected
         if getattr(self, "frontier_action_policy", "legacy_scalar") == "event_pareto":
             selected = self._select_frontier_decision_candidate(
                 frontier_decision_candidates, ("viewpoint_retry",), request,

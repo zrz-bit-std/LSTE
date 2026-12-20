@@ -1356,11 +1356,24 @@ class TebTurnSupervisorCallbacksMixin:
 
     def on_scan(self, message):
         minimum = float("inf")
+        fwd_min = float("inf")
+        angle = float(getattr(message, "angle_min", 0.0) or 0.0)
+        inc = float(getattr(message, "angle_increment", 0.0) or 0.0)
         for value in message.ranges:
             if math.isfinite(value) and value > 0.01:
-                minimum = min(minimum, float(value))
+                r = float(value)
+                minimum = min(minimum, r)
+                if inc != 0.0 and abs(angle) <= math.radians(90.0):
+                    x = r * math.cos(angle)
+                    y = abs(r * math.sin(angle))
+                    if x > 0.0 and y <= 0.40:
+                        fwd_min = min(fwd_min, x)
+                    if abs(angle) <= math.radians(32.0) and r <= 0.72:
+                        fwd_min = min(fwd_min, r)
+            angle += inc
         with self.lock:
             self.scan_minimum = minimum
+            self.scan_forward_min = fwd_min
             self.scan_monotonic = now_for(self)
 
     def on_planner_command(self, message):

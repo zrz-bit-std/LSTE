@@ -1030,7 +1030,8 @@ class GlobalFrontierPortalAuthenticationMixin:
     def begin_junction_portal_authentication(self, node_id, branches, source_xy, now=0.0):
         task = self.portal_authentication_by_node.get(int(node_id))
         if task is None:
-            task = JunctionDoorwayAuthentication(node_id, settle_seconds=1.0)
+            _b3_on = getattr(self, "newgen_b3", __import__("os").getenv("LSTE_NEWGEN_B3", "1") == "1")
+            task = JunctionDoorwayAuthentication(node_id, settle_seconds=0.35 if _b3_on else 1.0)
             self.portal_authentication_by_node[int(node_id)] = task
         for branch in branches:
             task.add(branch, now=now)

@@ -4,6 +4,7 @@ This module is observer-only: it records evidence and never publishes a motion c
 """
 
 import json
+import rospy
 import math
 import time
 
@@ -295,6 +296,43 @@ class NavigationMetricsCommandStreamMixin:
                     output_linear = float(output.get("linear_x", 0.0))
                 except (TypeError, ValueError):
                     pass
+                b2t = getattr(self, "b2_handoff_tracker", None)
+                ci = payload.get("command_identity")
+                if (
+                    isinstance(b2t, dict)
+                    and isinstance(ci, dict)
+                    and b2t.get("pending_route_id") is not None
+                    and ci.get("active_action_route_id") == b2t.get("pending_route_id")
+                    and block_reason == "none"
+                    and (abs(float(output.get("linear_x", 0.0) or 0.0)) >= 0.03 or abs(float(output.get("angular_z", 0.0) or 0.0)) >= 0.08)
+                ):
+                    now_ros = rospy.Time.now().to_sec()
+                    rel_t = b2t.get("last_release_ros")
+                    disp_t = b2t.get("pending_dispatch_ros")
+                    r2v = None if rel_t is None else round(max(0.0, now_ros - float(rel_t)), 4)
+                    r2d = None if (rel_t is None or disp_t is None) else round(max(0.0, float(disp_t) - float(rel_t)), 4)
+                    b2t["count"] += 1
+                    if b2t.get("pending_promoted"):
+                        b2t["promoted_count"] += 1
+                    if r2v is not None:
+                        b2t["latencies_release_to_vel"].append(r2v)
+                    self._write(
+                        "INFO",
+                        "b2_handoff_latency",
+                        route_id=b2t.get("pending_route_id"),
+                        predecessor_route_id=b2t.get("last_release_route_id"),
+                        promoted_from_prefetch=bool(b2t.get("pending_promoted")),
+                        prefetch_created_ros=b2t.get("last_prefetch_created_ros"),
+                        navfn_validated_ros=b2t.get("last_navfn_validated_ros"),
+                        old_released_ros=None if rel_t is None else round(float(rel_t), 3),
+                        successor_received_ros=None if disp_t is None else round(float(disp_t), 3),
+                        first_valid_vel_ros=round(now_ros, 3),
+                        release_to_dispatch_s=r2d,
+                        release_to_vel_s=r2v,
+                    )
+                    b2t["pending_route_id"] = None
+                    b2t["pending_dispatch_ros"] = None
+                    b2t["pending_promoted"] = False
             if isinstance(input_command, dict):
                 try:
                     input_linear = float(input_command.get("linear_x", 0.0))

@@ -198,6 +198,7 @@ def _record_candidate(manager, msg, det, score, box_size, now):
         manager.target_candidate_viewpoint_yaw_delta = 0.0
         manager.target_candidate_viewpoint_diverse = False
         manager.target_ray_history = []
+        manager.target_along_route_rays = []
     _update_viewpoint_baseline(manager, within_window)
     center_delta = float("inf")
     if (
@@ -408,6 +409,13 @@ def _update_target_heading(manager, evidence):
             rays.append(current_ray)
             manager.target_ray_history = rays[-6:]
             manager._last_target_ray_for_a6 = (current_ray, bool(origin_from_tf))
+            if origin_from_tf and getattr(manager, "target_track_id", ""):
+                track = str(manager.target_track_id)
+                buf = [item for item in getattr(manager, "target_along_route_rays", ()) if item.get("track") == track]
+                cur_ray = rays[-1]
+                if all(math.dist(item["ray"][0], cur_ray[0]) >= 0.04 for item in buf):
+                    buf.append({"track": track, "from_tf": True, "ray": cur_ray})
+                    manager.target_along_route_rays = buf[-12:]
             estimate = estimate_target_point(manager.target_ray_history)
             if estimate is not None:
                 manager.target_hypothesis_xy = estimate.point_xy

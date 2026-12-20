@@ -238,10 +238,12 @@ class TebGoalBridgePrefetchAdmissionMixin:
                         details["entry_heading_delta_deg"] = round(
                             math.degrees(entry_delta), 3
                         )
-                        if (
-                            entry_delta
-                            > self.persistent_frontier_curve_handoff_max_heading_delta
-                        ):
+                        _b2_curve_lim = (
+                            max(self.persistent_frontier_curve_handoff_max_heading_delta, math.radians(75.0))
+                            if getattr(self, "newgen_b2", __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1")
+                            else self.persistent_frontier_curve_handoff_max_heading_delta
+                        )
+                        if entry_delta > _b2_curve_lim:
                             # This is deliberately a terminal fallback, not a
                             # claimed explicit-turn state: production lets the
                             # native TEB controller reorient after the active

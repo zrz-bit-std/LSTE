@@ -40,4 +40,19 @@ class GlobalFrontierPrefetchValidationMixin:
             )
             self.clear_prefetched_frontier()
             return None
+        # B2 map-mutation guard: reject if the 3x3 cell neighborhood around the
+        # cached goal became occupied in the latest SLAM snapshot.
+        try:
+            w = int(message.info.width)
+            h = int(message.info.height)
+            data = message.data
+            rr, cc = int(reassociated[0]), int(reassociated[1])
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    nr, nc = rr + dr, cc + dc
+                    if 0 <= nr < h and 0 <= nc < w and int(data[nr * w + nc]) >= 65:
+                        self.clear_prefetched_frontier()
+                        return None
+        except (AttributeError, IndexError, TypeError, ValueError):
+            pass
         return reassociated[0], reassociated[1], x, y

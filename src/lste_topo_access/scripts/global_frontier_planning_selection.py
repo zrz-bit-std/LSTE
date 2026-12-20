@@ -86,6 +86,106 @@ class GlobalFrontierPlanningSelectionMixin:
             return None
         return candidate, "graph_route_edge", False
 
+    def _try_b2_promote_prefetched(self, snapshot, snapshot_epoch):
+        """Promote a same-place B1 prefetched successor before full replanning.
+
+        Applies identically across ``gp_branch_tree`` and ``place_portal_workitem``
+        when ``LSTE_NEWGEN_B2=1``, avoiding multi-second full novelty re-search
+        for already-validated same-place successors while enforcing dormancy,
+        map-epoch, TTL, and live Navfn/3x3-occupancy safety checks.
+        """
+        b2_on = getattr(self, "newgen_b2", __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1")
+        if not (
+            b2_on
+            and getattr(self, "prefetched_frontier", None) is not None
+            and getattr(self, "prefetched_branch_id", None) is None
+            and getattr(self, "place_entry_rehydration_pending", None) is None
+            and not bool(getattr(self, "target_region_claim_active", False))
+            and getattr(self, "prefetched_place_id", None) is not None
+            and getattr(self, "prefetched_place_id", None) == getattr(self, "current_physical_place_id", None)
+        ):
+            return None
+        src_ep = getattr(self, "prefetched_map_epoch", None)
+        exp_ros = getattr(self, "prefetched_expires_ros", None)
+        created_ros = getattr(self, "prefetched_created_ros", None)
+        val_ros = getattr(self, "prefetched_navfn_validated_ros", None)
+        cur_place = getattr(self, "current_physical_place_id", None)
+        reject_reason = None
+        if (
+            getattr(self, "place_memory_enabled", True)
+            and getattr(self, "prefetched_goal_map", None) is not None
+            and hasattr(self, "region_memory")
+        ):
+            pending_x, pending_y = self.prefetched_goal_map
+            pending_info = (
+                0.0
+                if getattr(self, "prefetched_frontier_information", None) is None
+                else self.prefetched_frontier_information
+            )
+            pending_tier, pending_region = self.region_memory.candidate_tier(
+                pending_x,
+                pending_y,
+                pending_info,
+                component=getattr(self, "prefetched_frontier_component", None),
+            )
+            if pending_tier == "dormant":
+                reject_reason = "prefetched_region_dormant"
+                self.publish_status(
+                    "frontier_prefetch_discarded",
+                    reason="prefetched_region_dormant",
+                    pending_goal=[round(float(pending_x), 3), round(float(pending_y), 3)],
+                    pending_region_id=(
+                        None if pending_region is None else int(pending_region["id"])
+                    ),
+                )
+        if reject_reason is None and src_ep is not None and snapshot_epoch is not None and abs(int(snapshot_epoch) - int(src_ep)) > 12:
+            reject_reason = "map_epoch_stale"
+        elif reject_reason is None and exp_ros is not None and float(exp_ros) > 0.0 and float(snapshot.now) > float(exp_ros):
+            reject_reason = "prefetch_ttl_expired"
+        if reject_reason is not None:
+            self.publish_status(
+                "newgen_b2_handoff_rejected",
+                reason=reject_reason,
+                b_map_epoch=snapshot_epoch,
+                b_source_epoch=src_ep,
+            )
+            self.clear_prefetched_frontier()
+            return None
+        promoted = self.promote_prefetched_frontier(
+            snapshot.message,
+            snapshot.route_graph.route_steps,
+            snapshot.robot_map,
+            snapshot.now,
+            validation=snapshot.route_graph.validation,
+        )
+        if promoted is not None:
+            self.last_frontier_selection_mode = "prefetched_successor"
+            self.publish_status(
+                "newgen_b2_handoff_promoted",
+                route_id=int(getattr(self, "active_route_id", 0) or 0),
+                b_place_id=cur_place,
+                b_map_epoch=snapshot_epoch,
+                b_source_epoch=src_ep,
+                b_prefetch_created_ros=None if created_ros is None else round(float(created_ros), 3),
+                b_navfn_validated_ros=None if val_ros is None else round(float(val_ros), 3),
+                b_promoted_ros=round(float(snapshot.now), 3),
+                b_goal=[round(float(promoted[2]), 3), round(float(promoted[3]), 3)],
+            )
+            candidate = self.active_cell_from_promoted_frontier(
+                snapshot.route_graph.validation,
+                snapshot.route_graph.route_steps,
+                snapshot.message.info.resolution,
+                promoted,
+            )
+            return candidate, "prefetched_successor", False
+        self.publish_status(
+            "newgen_b2_handoff_rejected",
+            reason="map_or_planner_invalidated",
+            b_map_epoch=snapshot_epoch,
+            b_source_epoch=src_ep,
+        )
+        return None
+
     def terminal_prefetch_novelty_decision(self, snapshot):
         """Prefer a newly exposed place over a cached revisit at a terminal.
 
@@ -535,6 +635,10 @@ class GlobalFrontierPlanningSelectionMixin:
         )
         if candidate is not None or wait_for_validation:
             return candidate, selection_mode, wait_for_validation
+
+        b2_promoted = self._try_b2_promote_prefetched(snapshot, snapshot_epoch)
+        if b2_promoted is not None:
+            return b2_promoted
 
         # The full graph method is a two-stage planner: the current map first
         # rehydrates WorkItems/Probes, then the durable graph owns the next

@@ -427,6 +427,22 @@ class GoalManagerTargetFollowMixin:
             and not getattr(self, "newgen_a2", False)
         ):
             return None
+        if getattr(self, "newgen_b4", __import__("os").getenv("LSTE_NEWGEN_B4", "1") == "1"):
+            along = newgen_parallax.along_route_geometry(self)
+            if along.get("stable"):
+                self.target_candidate_viewpoint_diverse = True
+                pub = getattr(self, "publish_goal_arbitration", None)
+                if callable(pub):
+                    pub(
+                        "newgen_b4_parallax_reused",
+                        target_track_id=getattr(self, "target_track_id", ""),
+                        b_lateral=along.get("lateral"),
+                        b_angle_deg=along.get("angle_deg"),
+                        b_residual=along.get("residual"),
+                        b_drift=along.get("drift"),
+                        b_count=along.get("count"),
+                    )
+                return None
         candidate_hits = int(getattr(self, "target_candidate_hits", 0))
         confirm_hits = int(getattr(self, "target_follow_confirm_hits", 1))
         if candidate_hits < confirm_hits:

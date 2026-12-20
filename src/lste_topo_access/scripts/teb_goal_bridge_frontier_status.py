@@ -653,7 +653,17 @@ class TebGoalBridgeFrontierStatusMixin:
         # action tombstones for duplicate rejection, but no longer use this
         # predecessor as the expected contract for a later unrelated message.
         self.pending_lease_release_contract = None
-        self._clear_frontier_intent_after_release_locked()
+        _live_src = str(getattr(self, "active_intent_source", "") or "")
+        _live_gen = int(getattr(self, "active_action_generation", 0) or 0)
+        _preserve_live = bool(
+            getattr(self, "action_active", False)
+            and (
+                _live_src != "global_slam_frontier"
+                or (incoming_generation > 0 and _live_gen > 0 and _live_gen != incoming_generation)
+            )
+        )
+        if not _preserve_live:
+            self._clear_frontier_intent_after_release_locked()
         self.publish_bridge_status(
             "controller_lease_release_applied",
             released_route_id=route_id,

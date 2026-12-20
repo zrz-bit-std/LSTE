@@ -744,6 +744,33 @@ class TebTurnSupervisorControlMixin:
 
         command = Twist()
         command.angular.z = self.turn_velocity
+        phase = getattr(self, "turn_phase", "")
+        if (
+            getattr(self, "newgen_b2", __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1")
+            and phase != "portal_authentication_turn"
+            and getattr(self, "scan_monotonic", 0.0) > 0.0
+            and now_for(self) - float(getattr(self, "scan_monotonic", 0.0)) <= float(getattr(self, "turn_scan_timeout", 0.5))
+        ):
+            fwd = float(getattr(self, "scan_forward_min", float("inf")))
+            abs_err = abs(error)
+            min_scan = float(getattr(self, "scan_minimum", float("inf")))
+            if (
+                phase != "stalled_route_reorientation"
+                and abs_err <= math.radians(58.0)
+                and fwd >= 0.95
+                and min_scan >= 0.42
+            ):
+                w_cur = float(self.turn_velocity)
+                self._release_turn_locked("arc_heading_ready", completed=True)
+                out = copy.deepcopy(self.latest_planner_command)
+                if float(out.linear.x) < 0.05:
+                    out.linear.x = min(0.32, math.sqrt(2.0 * 1.0 * max(0.0, fwd - 0.55)))
+                    out.angular.z = w_cur
+                return out
+            if abs_err <= math.radians(95.0) and fwd >= 0.80 and min_scan >= 0.42:
+                arc_cos = max(0.25, math.cos(min(abs_err, math.radians(75.0))))
+                brake_cap = math.sqrt(2.0 * 1.0 * max(0.0, fwd - 0.55))
+                command.linear.x = max(0.0, min(0.32, 0.30 * arc_cos, brake_cap))
         return command
 
     def on_timer(self, _event):

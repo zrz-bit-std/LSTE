@@ -22,6 +22,7 @@ def initialize_turn_supervisor_state(supervisor):
     supervisor.latest_navigation_hold_sample = None
     supervisor.pose = None
     supervisor.scan_minimum = float("inf")
+    supervisor.scan_forward_min = float("inf")
     supervisor.scan_monotonic = 0.0
     supervisor.latest_goal = None
     supervisor.active_action_goal = None

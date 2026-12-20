@@ -18,6 +18,7 @@ class GlobalFrontierSelectionValidationMixin:
         score_path_from_steps=False, allow_heading_fallback=True,
         components=None, allowed_region_tiers=None,
         allow_portal_transitions=False, graph_route_planning=True,
+        prefetch_mode=False,
     ):
         """Choose a score-best candidate with an executable Navfn route."""
         self.frontier_validation_budget_exhausted = False
@@ -65,6 +66,7 @@ class GlobalFrontierSelectionValidationMixin:
                     allowed_region_tiers=allowed_region_tiers,
                     allow_portal_transitions=allow_portal_transitions,
                     graph_route_planning=graph_route_planning,
+                    prefetch_mode=prefetch_mode,
                 )
                 if getattr(
                     self, "graph_route_materialization_invalidated", False

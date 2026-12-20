@@ -22,8 +22,9 @@ class GlobalFrontierLifecycleMixin:
 
     def _initialize_lifecycle_manager(self):
         gp = rospy.get_param
+        _b2_tick = __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1"
         self.lifecycle_tick_period = max(
-            0.05, float(gp("~lifecycle_tick_period", 0.2))
+            0.05, float(gp("~lifecycle_tick_period", 0.08 if _b2_tick else 0.2))
         )
         self.time_provider = getattr(self, "time_provider", None) or ClockProvider()
         self.lifecycle_manager = LifecycleManager(

@@ -681,8 +681,10 @@ class GPBranchFrontierMixin:
         get_param = getattr(
             rospy, "get_param", lambda _name, default=None: default,
         )
+        _b3_on = getattr(self, "newgen_b3", __import__("os").getenv("LSTE_NEWGEN_B3", "1") == "1")
         timeout = float(get_param(
-            "/lste_global_frontier/portal_observation_start_timeout", 30.0))
+            "/lste_global_frontier/portal_observation_start_timeout",
+            3.0 if _b3_on else 30.0))
         expired = task.expire_unstartable(now, timeout)
         if not expired:
             return []
@@ -690,7 +692,11 @@ class GPBranchFrontierMixin:
             for expired_id in expired:
                 tree_branch = tree.branches.get(expired_id)
                 if tree_branch is not None:
-                    tree_branch["authentication_state"] = "failed"
+                    if _b3_on and tree_branch.get("authentication_geometry_wait") == "measured_slam_section":
+                        tree_branch["authentication_state"] = "waiting_passable_section"
+                        tree_branch["auth_withdraw_cooldown_until"] = float(now) + 8.0
+                    else:
+                        tree_branch["authentication_state"] = "failed"
                     tree_branch["authentication_failure_reason"] = (
                         "observation_geometry_unavailable")
         self.publish_status(
@@ -834,7 +840,8 @@ class GPBranchFrontierMixin:
         task = getattr(self, "portal_authentication_by_node", {}).get(int(node_id))
         if task is None:
             from global_frontier_portal_authentication import JunctionDoorwayAuthentication
-            task = JunctionDoorwayAuthentication(node_id, settle_seconds=1.0)
+            _b3_on = getattr(self, "newgen_b3", __import__("os").getenv("LSTE_NEWGEN_B3", "1") == "1")
+            task = JunctionDoorwayAuthentication(node_id, settle_seconds=0.35 if _b3_on else 1.0)
             self.portal_authentication_by_node[int(node_id)] = task
         if getattr(task, "source_place_id", None) is None:
             cur_place = getattr(self, "current_physical_place_id", None)
@@ -1050,7 +1057,8 @@ class GPBranchFrontierMixin:
         # ordinary route retired forever.  Bound the "watching" wait, fail the
         # unstartable branches, and let the graph dispatch again.
         observation_timeout = float(get_param(
-            "/lste_global_frontier/portal_observation_start_timeout", 30.0))
+            "/lste_global_frontier/portal_observation_start_timeout",
+            3.0 if getattr(self, "newgen_b3", __import__("os").getenv("LSTE_NEWGEN_B3", "1") == "1") else 30.0))
         expired_branches = task.expire_unstartable(now, observation_timeout)
         if expired_branches:
             for expired_id in expired_branches:
@@ -1106,7 +1114,7 @@ class GPBranchFrontierMixin:
             constraints = getattr(self, "place_navigation_constraints", None)
             auth_route_active = str(getattr(
                 self, "active_portal_authentication_phase", "") or ""
-            ) in ("entering", "turning", "returning")
+            ) in ("entering", "inside", "turning", "returning")
             if not auth_route_active:
                 if self.settle_terminal_auth_branch(task, now):
                     return
@@ -1846,7 +1854,8 @@ class GPBranchFrontierMixin:
                         task, auth, portal, commit_reason, now=now,
                     ):
                         return
-            auth.update_rotation(float(pose.theta), stable_samples=3)
+            _b3_rot = getattr(self, "newgen_b3", __import__("os").getenv("LSTE_NEWGEN_B3", "1") == "1")
+            auth.update_rotation(float(pose.theta), stable_samples=1 if _b3_rot else 3)
             if auth.rotation_ready and auth.finish_turn(float(pose.theta)):
                 self.active_portal_authentication_phase = "returning"
                 self.publish_status(

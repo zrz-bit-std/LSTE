@@ -525,6 +525,12 @@ class GoalManagerGoalOutputMixin:
         # movement to downstream consumers and made diagnosis impossible.
         # Fixed-goal mode is the exception: its latched periodic republish is
         # intentional for late controller subscribers.
+        frontier_route_changed = bool(
+            self.goal_source == "global_slam_frontier"
+            and int(getattr(self, "global_frontier_route_id", 0) or 0) > 0
+            and int(getattr(self, "global_frontier_route_id", 0) or 0)
+            != int(getattr(self, "last_published_frontier_route_id", 0) or 0)
+        )
         if (
             previous_goal is not None
             and not force_republish
@@ -540,6 +546,7 @@ class GoalManagerGoalOutputMixin:
                 )
             )
             and not frontier_context_changed
+            and not frontier_route_changed
         ):
             return False
         if not self._canonical_goal_identity_ready(self.goal_source):

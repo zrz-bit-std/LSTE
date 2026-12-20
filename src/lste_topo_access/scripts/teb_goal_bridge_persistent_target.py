@@ -29,6 +29,16 @@ class TebGoalBridgePersistentTargetMixin:
             return
         latest_global = self._goal_in_global_frame(self.latest_goal)
         if (
+            self.latest_intent_priority >= 2
+            and transaction_id > 0
+            and transaction_id == int(getattr(self, "persistent_installed_target_transaction", 0) or 0)
+            and transaction_id == int(self.latest_goal_transaction_id)
+            and not self.target_failure_latched
+            and latest_global is not None
+            and self._same_goal(latest_global, message)
+        ):
+            return
+        if (
             self.latest_intent_priority < 2
             or transaction_id <= 0
             or transaction_id != int(self.latest_goal_transaction_id)

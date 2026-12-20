@@ -6,6 +6,7 @@ controller state.
 """
 
 import json
+import rospy
 import math
 import re
 import time
@@ -988,6 +989,17 @@ class NavigationMetricsExecutionEventsMixin:
             # ``_write`` already has an ``event`` positional argument; keep
             # the bridge's event name as data instead of passing it twice.
             bridge_event = payload.pop("event", event)
+            b2t = getattr(self, "b2_handoff_tracker", None)
+            if isinstance(b2t, dict):
+                now_ros = rospy.Time.now().to_sec()
+                rid = payload.get("route_id")
+                if bridge_event in ("controller_lease_released", "persistent_frontier_endpoint_terminal", "persistent_frontier_lookahead_handoff_promoted", "persistent_frontier_curve_handoff_promoted"):
+                    b2t["last_release_ros"] = now_ros
+                    b2t["last_release_route_id"] = rid
+                elif bridge_event in ("successor_dispatched", "mission_goal_received") and rid:
+                    if b2t.get("pending_route_id") != rid:
+                        b2t["pending_route_id"] = rid
+                        b2t["pending_dispatch_ros"] = now_ros
             self._write(
                 "INFO",
                 "teb_bridge_event",
@@ -1147,6 +1159,18 @@ class NavigationMetricsExecutionEventsMixin:
                     replacement_reason="goal_transition",
                     window=1.5,
                 )
+            b2t = getattr(self, "b2_handoff_tracker", None)
+            if isinstance(b2t, dict):
+                now_ros = rospy.Time.now().to_sec()
+                if event == "newgen_b1_prefetch":
+                    b2t["last_prefetch_created_ros"] = payload.get("b_created_ros") or now_ros
+                    b2t["last_navfn_validated_ros"] = payload.get("b_created_ros") or now_ros
+                elif event == "newgen_b2_handoff_promoted":
+                    b2t["pending_promoted"] = True
+                    if payload.get("b_prefetch_created_ros") is not None:
+                        b2t["last_prefetch_created_ros"] = payload.get("b_prefetch_created_ros")
+                    if payload.get("b_navfn_validated_ros") is not None:
+                        b2t["last_navfn_validated_ros"] = payload.get("b_navfn_validated_ros")
             self._write(
                 "INFO",
                 "global_frontier_event",

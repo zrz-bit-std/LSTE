@@ -736,6 +736,26 @@ class GlobalFrontierSelectionContextMixin:
                     corridor_min_unknown_cells=int(
                         getattr(self, "pass_corridor_min_unknown_cells", 30)
                     ),
+                    evidence_driven=bool(
+                        getattr(self, "newgen_b3", __import__("os").getenv("LSTE_NEWGEN_B3", "1") == "1")
+                    ),
+                    has_uninspected_child_portals=bool(
+                        self._place_has_uninspected_child_portals(source_place_id)
+                        if callable(getattr(self, "_place_has_uninspected_child_portals", None))
+                        else any(
+                            getattr(p, "source_place_id", None) == source_place_id
+                            and getattr(p, "destination_place_id", None) is None
+                            and not getattr(p, "retired", False)
+                            for p in (getattr(getattr(self, "event_graph", None), "portals", {}) or {}).values()
+                        )
+                    ),
+                    high_semantic=bool(
+                        float((place_ev or {}).get("semantic_score", 0.0) or 0.0) >= 0.35
+                    ),
+                    small_or_flicker_target=bool(
+                        int((place_ev or {}).get("target_hits", 0) or 0) > 0
+                        or int((place_ev or {}).get("sus_hits", 0) or 0) > 0
+                    ),
                 )
                 pass_sigs = getattr(self, "_pass_policy_last_sig_by_place", None)
                 if pass_sigs is None:
@@ -777,14 +797,24 @@ class GlobalFrontierSelectionContextMixin:
                     exited = getattr(self, "place_pass_exited", None)
                     if exited is None:
                         exited = self.place_pass_exited = set()
+                    first_exit = int(source_place_id) not in exited
                     exited.add(int(source_place_id))
-                    self.publish_status(
-                        "place_pass_fast_exit_triggered",
-                        place_id=int(source_place_id),
-                        pass_duration_s=round(pass_dur, 2),
-                        wall_backed_count=len(policy["wall_backed_indices"]),
-                        reason="sustained_pass_no_positive_clues",
-                    )
+                    if first_exit:
+                        if policy.get("mode") == "room_pass_evidence_exit":
+                            self.publish_status(
+                                "newgen_b3_dwell_exit",
+                                place_id=int(source_place_id),
+                                b_dwell_s=round(pass_dur, 2),
+                                b_observations=int((place_ev or {}).get("observations", 0) or 0),
+                                b_wall_backed=len(policy["wall_backed_indices"]),
+                            )
+                        self.publish_status(
+                            "place_pass_fast_exit_triggered",
+                            place_id=int(source_place_id),
+                            pass_duration_s=round(pass_dur, 2),
+                            wall_backed_count=len(policy["wall_backed_indices"]),
+                            reason="sustained_pass_no_positive_clues",
+                        )
             active_sus_hotspots = ()
             if (
                 source_place_id is not None

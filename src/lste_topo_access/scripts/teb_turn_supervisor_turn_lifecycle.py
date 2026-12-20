@@ -392,9 +392,13 @@ class TebTurnSupervisorTurnLifecycleMixin:
                     previous_action_identity
                 )
             self.turn_completed_count += 1
+            _b2_settle = (
+                getattr(self, "newgen_b2", __import__("os").getenv("LSTE_NEWGEN_B2", "1") == "1")
+                and previous_phase != "portal_authentication_turn"
+            )
             self.turn_settle_until_wall = (
                 now_for(self) + self.turn_settle_duration
-                if self.turn_settle_duration > 0.0 else 0.0
+                if (self.turn_settle_duration > 0.0 and not _b2_settle) else 0.0
             )
             self.turn_settle_yaw = (
                 self.pose.theta if self.pose is not None else self.turn_target_yaw

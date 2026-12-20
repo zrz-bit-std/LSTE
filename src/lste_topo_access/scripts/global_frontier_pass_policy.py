@@ -207,6 +207,14 @@ def evaluate_place_pass_policy(
     place_sus_locked=False,
     max_ray_m=2.2,
     corridor_min_unknown_cells=30,
+    evidence_driven=False,
+    min_evidence_seconds=1.2,
+    min_evidence_observations=2,
+    has_uninspected_child_portals=False,
+    high_semantic=False,
+    small_or_flicker_target=False,
+    occluded_stagnant=False,
+    max_extend_seconds=3.0,
 ):
     """Unified PASS/SUS corridor-push vs dead-end-room fast-exit policy."""
     if place_sus_locked:
@@ -266,6 +274,44 @@ def evaluate_place_pass_policy(
             "wall_backed_indices": wall_backed,
         }
     dur = max(0.0, float(pass_duration_s or 0.0))
+    obs_count = int(evidence.get("observations", 0) or 0)
+    if evidence_driven:
+        if (high_semantic or small_or_flicker_target) and obs_count < 3 and dur < float(max_extend_seconds):
+            return {
+                "mode": "room_pass_evidence_extend",
+                "prune_indices": (),
+                "fast_exit": False,
+                "corridor_extending": False,
+                "wall_backed_indices": wall_backed,
+            }
+        if (
+            occluded_stagnant
+            and len(wall_backed) < len(supports)
+            and obs_count >= int(min_evidence_observations)
+            and dur >= float(min_evidence_seconds)
+        ):
+            return {
+                "mode": "room_pass_change_viewpoint",
+                "prune_indices": (),
+                "fast_exit": False,
+                "corridor_extending": False,
+                "wall_backed_indices": wall_backed,
+            }
+        if (
+            len(tuple(dfs_stack or ())) > 1
+            and len(supports) > 0
+            and not has_uninspected_child_portals
+            and len(wall_backed) == len(supports)
+            and obs_count >= int(min_evidence_observations)
+            and dur >= float(min_evidence_seconds)
+        ):
+            return {
+                "mode": "room_pass_evidence_exit",
+                "prune_indices": tuple(range(len(supports))),
+                "fast_exit": True,
+                "corridor_extending": False,
+                "wall_backed_indices": wall_backed,
+            }
     if dur < float(min_pass_seconds):
         return {
             "mode": "room_pass_observing",

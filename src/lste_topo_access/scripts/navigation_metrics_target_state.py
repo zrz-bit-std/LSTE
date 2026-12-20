@@ -184,3 +184,15 @@ class NavigationMetricsTargetStateMixin:
             "reached_evidence": None,
             "task_done_without_verified": False,
         }
+        self.b2_handoff_tracker = {
+            "last_prefetch_created_ros": None,
+            "last_navfn_validated_ros": None,
+            "last_release_ros": None,
+            "last_release_route_id": None,
+            "pending_route_id": None,
+            "pending_dispatch_ros": None,
+            "pending_promoted": False,
+            "count": 0,
+            "promoted_count": 0,
+            "latencies_release_to_vel": [],
+        }

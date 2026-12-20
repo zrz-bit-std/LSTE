@@ -529,6 +529,7 @@ class GlobalFrontierTerminalReplanMixin:
         # Do not let the next SLAM timer re-project a completed mission endpoint
         # onto a nearby grid cell and publish a synthetic follow-up action.
         awaiting_ack = self.release_active_frontier(
+            discard_prefetch=False,
             preserve_place_departure=bool(self.place_departure.active),
             queue_successor=False,
             terminal_contract=terminal_contract,

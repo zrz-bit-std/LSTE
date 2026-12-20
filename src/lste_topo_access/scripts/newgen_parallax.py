@@ -1,6 +1,7 @@
 """Geometric exit and ownership handshake for a single parallax attempt."""
 
 import math
+import os
 
 from goal_manager_target_geometry import MIN_TRANSLATION_BASELINE_M
 from target_ray_hypothesis import estimate_target_point
@@ -32,6 +33,20 @@ def geometry(anchor, rays):
     return out
 
 
+def along_route_geometry(m):
+    """Evaluate translational parallax already collected on the active track."""
+    track = str(getattr(m, "target_track_id", "") or "")
+    records = list(getattr(m, "target_along_route_rays", ()) or ())
+    if not track or len(records) < 3:
+        return dict(lateral=0., angle_deg=0., residual=None, drift=None, stable=False, count=len(records))
+    aligned = [item["ray"] for item in records if item.get("track") == track and item.get("from_tf")]
+    if len(aligned) < 3:
+        return dict(lateral=0., angle_deg=0., residual=None, drift=None, stable=False, count=len(aligned))
+    out = geometry(aligned[0], aligned[1:])
+    out["count"] = len(aligned)
+    return out
+
+
 def start_view(m, now):
     rays = m.target_ray_history
     m.parallax_view = dict(track=m.target_track_id, anchor=rays[-1] if rays else None,
@@ -53,7 +68,15 @@ def measure(m, now):
         if all(math.dist(other[0], rays[-1][0]) >= .04 for other in samples):
             samples.append(rays[-1])
             del samples[:-12]
-    evidence = geometry(view["anchor"], view["samples"] + rays[-1:])
+    combined = list(view["samples"])
+    if os.getenv("LSTE_NEWGEN_B4", "1") == "1":
+        for item in getattr(m, "target_along_route_rays", ()) or ():
+            if item.get("track") == view["track"] and item.get("from_tf"):
+                ray = item["ray"]
+                if all(math.dist(other[0], ray[0]) >= .04 for other in combined):
+                    combined.append(ray)
+    anchor = combined[0] if (view["anchor"] is None and combined) else view["anchor"]
+    evidence = geometry(anchor, combined + rays[-1:])
     seen = m.target_last_seen
     evidence["fresh"] = (seen is not None and 0 <= now-seen <= 1.0
                          and m.target_observation_epoch > view["epoch"])

@@ -1,12 +1,23 @@
 """Successor prefetching for a healthy active frontier route."""
 
 import math
+import os
 
 import rospy
 
 
 class GlobalFrontierExecutionPrefetchMixin:
     """Prepare a continuous next action without replacing the active lease."""
+
+    def _b1_prefetch_horizon(self):
+        base = float(getattr(self, "prefetch_distance", 2.5) or 2.5)
+        if not getattr(self, "newgen_b1", os.getenv("LSTE_NEWGEN_B1", "1") == "1"):
+            return base
+        durs = sorted(getattr(self, "_b1_plan_durations", ()) or ())
+        p90 = durs[int(0.9 * (len(durs) - 1))] if durs else 0.40
+        est_speed = 0.65
+        adaptive = est_speed * (p90 + 1.2) + 1.6
+        return max(base, min(4.5, adaptive))
 
     def _transition_topology_cache_key(self, message, x, y, frontier_free):
         """Return the durable boundary for one endpoint-rooted transition BFS."""
@@ -85,9 +96,12 @@ class GlobalFrontierExecutionPrefetchMixin:
         robot_map, robot_yaw_map, now, row, col, x, y, distance,
     ):
         """Cache one executable successor without replacing the active lease."""
+        if getattr(self, "prefetched_frontier", None) is not None:
+            return
         if getattr(self, "planning_should_preempt", lambda: False)():
             return
-        if distance > self.prefetch_distance:
+        horizon = self._b1_prefetch_horizon()
+        if distance > horizon:
             return
 
         # Select a real transition ``robot -> active endpoint -> successor``.
@@ -137,8 +151,22 @@ class GlobalFrontierExecutionPrefetchMixin:
                 self.active_route_id,
             )
 
+        b1_on = bool(getattr(self, "newgen_b1", os.getenv("LSTE_NEWGEN_B1", "1") == "1"))
+        b1_dispatch = bool(getattr(self, "newgen_b1_dispatch", os.getenv("LSTE_NEWGEN_B1_DISPATCH", "1") == "1"))
+        event_graph = getattr(self, "event_graph", None)
+        rev = getattr(event_graph, "structural_revision", None)
+        rid = int(getattr(self, "active_route_id", 0) or 0)
+        miss_key = (rid, rev)
+        if b1_on and not b1_dispatch and getattr(self, "_b1_last_shadow_key", None) == miss_key:
+            return
+        if b1_on:
+            last_miss = getattr(self, "_b1_prefetch_miss_state", None)
+            if isinstance(last_miss, tuple) and len(last_miss) == 2 and last_miss[0] == miss_key:
+                if float(now) - float(last_miss[1]) < 2.0:
+                    return
         envelopes = self.successor_transition_envelopes(score_from_transition)
         attempted_limits = set()
+        envelopes_tried = 0
         for heading_limit, preference in envelopes:
             if getattr(self, "planning_should_preempt", lambda: False)():
                 return
@@ -146,6 +174,7 @@ class GlobalFrontierExecutionPrefetchMixin:
             if limit_key in attempted_limits:
                 continue
             attempted_limits.add(limit_key)
+            envelopes_tried += 1
             selected = self.prefetch_next_frontier(
                 message,
                 prefetch_steps,
@@ -168,8 +197,41 @@ class GlobalFrontierExecutionPrefetchMixin:
                 transition_preference=preference,
                 components=components,
             )
-            if selected or self.frontier_validation_pending:
+            if selected:
+                self._b1_prefetch_miss_state = None
                 return
+            if b1_on and not b1_dispatch and getattr(self, "_b1_last_shadow_key", None) == miss_key:
+                self._b1_prefetch_miss_state = None
+                return
+            if self.frontier_validation_pending:
+                if b1_on and getattr(self, "_b1_prefetch_miss_logged", None) != (miss_key, "validation_pending"):
+                    self._b1_prefetch_miss_logged = (miss_key, "validation_pending")
+                    self.publish_status(
+                        "newgen_b1_prefetch_miss",
+                        route_id=rid,
+                        reason="validation_pending",
+                        b_distance=round(float(distance), 2),
+                        b_horizon_m=round(float(horizon), 2),
+                        b_navfn_state=getattr(self, "navfn_last_validation_state", None),
+                        b_envelopes_tried=envelopes_tried,
+                    )
+                return
+        if b1_on:
+            self._b1_prefetch_miss_state = (miss_key, float(now))
+            if getattr(self, "_b1_prefetch_miss_logged", None) != (miss_key, "exhausted"):
+                self._b1_prefetch_miss_logged = (miss_key, "exhausted")
+                self.publish_status(
+                    "newgen_b1_prefetch_miss",
+                    route_id=rid,
+                    reason="no_same_place_candidate",
+                    b_distance=round(float(distance), 2),
+                    b_horizon_m=round(float(horizon), 2),
+                    b_score_from_transition=bool(score_from_transition),
+                    b_frontier_decision=getattr(self, "last_frontier_decision", None),
+                    b_policy_rejection=getattr(self, "last_frontier_policy_rejection_report", None),
+                    b_navfn_state=getattr(self, "navfn_last_validation_state", None),
+                    b_envelopes_tried=envelopes_tried,
+                )
 
     def successor_transition_envelopes(self, score_from_transition):
         """Return heading envelopes in route-continuity preference order."""
