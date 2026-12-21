@@ -331,5 +331,20 @@ class TestTargetTrackerAndSafetyMux(unittest.TestCase):
         self.assertFalse(tr2.reobserving)
 
 
+    def test_far_tiny_box_advances_instead_of_staring(self):
+        grid = _make_corridor_with_side_room()
+        cfg = SlimConfig()
+        tr = TargetTracker(cfg)
+        tr.state = TargetTracker.STATE_LOCATED
+        tr.estimate_map_xy = (4.5, 6.0)
+        tr.last_bearing_map = 0.0
+        tr.last_box_max_dim = 0.015  # still far away (~4.3m)
+        # Must NOT trigger observe-ring brake even though estimate_map_xy is 1.5m away!
+        self.assertFalse(tr.is_within_observe_ring((3.0, 6.0)))
+        goals = tr.propose_goals(grid, (3.0, 6.0), 0.0)
+        self.assertTrue(len(goals) >= 1)
+        self.assertGreater(goals[0].goal_xy[0], 3.7)
+
+
 if __name__ == "__main__":
     unittest.main()

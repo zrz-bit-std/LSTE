@@ -134,6 +134,9 @@ class TargetTracker:
     def is_within_observe_ring(self, robot_xy: Tuple[float, float]) -> bool:
         if self.estimate_map_xy is None:
             return False
+        # Guard against far-target under-estimated triangulation: never stop & stare while bbox is still far too small.
+        if self.last_box_max_dim < self.cfg.done_min_box_size * 0.85:
+            return False
         d = math.hypot(robot_xy[0] - self.estimate_map_xy[0], robot_xy[1] - self.estimate_map_xy[1])
         return d <= self.cfg.observe_dist_max_m + 0.35
 
@@ -442,10 +445,26 @@ class TargetTracker:
         if self.state in (self.STATE_IDLE, self.STATE_DONE):
             return []
 
-        # Case 1: Located target -> sample clear observation ring around estimated 3D/2D point.
+        # Case 1: Located target -> if triangulation under-estimated distance (robot close to est yet bbox tiny),
+        # keep advancing along the true camera bearing rather than stalling at 4m!
         if self.estimate_map_xy is not None:
             self.state = self.STATE_APPROACH
             tx, ty = self.estimate_map_xy
+            dist_est = math.hypot(tx - robot_xy[0], ty - robot_xy[1])
+            if dist_est <= self.cfg.observe_dist_max_m + 0.45 and self.last_box_max_dim < self.cfg.done_min_box_size and self.last_bearing_map is not None:
+                adv: List[TargetProposal] = []
+                for deg_off in (0.0, 18.0, -18.0, 35.0, -35.0):
+                    ang = wrap_angle(self.last_bearing_map + math.radians(deg_off))
+                    for step in (1.50, 1.10, 0.75):
+                        gx = robot_xy[0] + step * math.cos(ang)
+                        gy = robot_xy[1] + step * math.sin(ang)
+                        if grid.is_free_xy(gx, gy) and grid.clearance_at_xy(gx, gy) >= self.cfg.robot_radius + 0.12:
+                            adv.append(TargetProposal("target_approach", (gx, gy), self.last_bearing_map, self.track_id))
+                            break
+                    if len(adv) >= 3:
+                        break
+                if adv:
+                    return adv
             ring_r = 0.5 * (self.cfg.observe_dist_min_m + self.cfg.observe_dist_max_m)
             cands: List[Tuple[float, TargetProposal]] = []
             for r_try in (ring_r, self.cfg.observe_dist_min_m, self.cfg.observe_dist_max_m, 2.30):
@@ -466,7 +485,8 @@ class TargetTracker:
                 if cands:
                     break
             cands.sort(key=lambda item: item[0])
-            return [p for _, p in cands[:4]]
+            filtered = [p for _, p in cands if math.hypot(p.goal_xy[0] - robot_xy[0], p.goal_xy[1] - robot_xy[1]) >= 0.45]
+            return (filtered or [p for _, p in cands])[:4]
 
         # Case 2: Sighted but not yet triangulated -> close in obliquely to keep target in FOV & build parallax.
         if self.sight_hits < 2 and self.last_score < 0.35:

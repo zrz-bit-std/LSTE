@@ -423,7 +423,8 @@ class SlimNavigatorNode:
                 self.executor.clear_active()
             elif self.executor.active is not None and self.executor.check_arrival((rx, ry)):
                 if self.executor.active.candidate.kind == "target_approach":
-                    self.tracker.begin_terminal_reobserve(now)
+                    if self.tracker.last_box_max_dim >= self.cfg.done_min_box_size * 0.85 or self.tracker.last_seen_time < now - 1.5:
+                        self.tracker.begin_terminal_reobserve(now)
                     self.executor.clear_active()
                 elif self.executor.active.candidate.kind == "target_parallax":
                     self.tracker.parallax_attempts += 1
