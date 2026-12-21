@@ -144,7 +144,7 @@ class TargetTracker:
 
     def _is_suppressed(self, point_map: Tuple[float, float], now: float) -> bool:
         self.false_positive_zones = [z for z in self.false_positive_zones if z.expires_at > now]
-        return any(math.hypot(point_map[0] - z.xy_map[0], point_map[1] - z.xy_map[1]) <= 0.85 for z in self.false_positive_zones)
+        return any(math.hypot(point_map[0] - z.xy_map[0], point_map[1] - z.xy_map[1]) <= 0.65 for z in self.false_positive_zones)
 
     def _ray_hits_suppressed(
         self, origin_map: Tuple[float, float], dir_map: Tuple[float, float], now: float
@@ -420,7 +420,7 @@ class TargetTracker:
             if self.empty_frames >= self.cfg.false_pos_empty_frames:
                 if self.estimate_map_xy is not None:
                     self.false_positive_zones.append(
-                        FalsePositiveZone(self.estimate_map_xy, now + 90.0)
+                        FalsePositiveZone(self.estimate_map_xy, now + 45.0)
                     )
                 self._emit_a6("target_false_positive_suppressed", now)
                 self._reset_track()
@@ -448,7 +448,7 @@ class TargetTracker:
             tx, ty = self.estimate_map_xy
             ring_r = 0.5 * (self.cfg.observe_dist_min_m + self.cfg.observe_dist_max_m)
             cands: List[Tuple[float, TargetProposal]] = []
-            for r_try in (ring_r, self.cfg.observe_dist_min_m, self.cfg.observe_dist_max_m):
+            for r_try in (ring_r, self.cfg.observe_dist_min_m, self.cfg.observe_dist_max_m, 2.30):
                 for k in range(12):
                     ang = (2.0 * math.pi * k) / 12.0
                     gx = tx + r_try * math.cos(ang)
@@ -480,7 +480,7 @@ class TargetTracker:
             and math.radians(15.0) <= abs(angle_delta(active_route_heading, self.last_bearing_map)) <= math.radians(45.0)
         ):
             return []
-        if self.parallax_attempts >= 4:
+        if self.parallax_attempts >= 8:
             return []
 
         proposals: List[TargetProposal] = []
