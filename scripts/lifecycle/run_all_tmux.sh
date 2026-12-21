@@ -59,7 +59,7 @@ rosnode_list_snapshot() {
 nodes_session_ready() {
   local window node global_frontier_enabled lste_kernel
   global_frontier_enabled="${GLOBAL_FRONTIER_ENABLED:-${CFG_GLOBAL_FRONTIER_ENABLED:-true}}"
-  lste_kernel="${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-legacy}}"
+  lste_kernel="${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-slim}}"
   if [[ "${lste_kernel,,}" == "slim" ]]; then
     for window in slim_nav teb_nav slim_mux health; do
       tmux list-windows -t "=lste" -F '#{window_name}' 2>/dev/null | grep -qx "$window" || return 1
@@ -88,7 +88,7 @@ nodes_session_ready() {
 all_nodes_ready() {
   local node global_frontier_enabled lste_kernel
   global_frontier_enabled="${GLOBAL_FRONTIER_ENABLED:-${CFG_GLOBAL_FRONTIER_ENABLED:-true}}"
-  lste_kernel="${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-legacy}}"
+  lste_kernel="${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-slim}}"
   if [[ "${lste_kernel,,}" == "slim" ]]; then
     local required_nodes=(
       /lste_task_node /lste_prompt_node /lste_det_node /lste_det_vis_node
@@ -183,7 +183,7 @@ else
 fi
 
 sessions=(lste-env lste)
-if [[ "${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-legacy}}" != "slim" ]]; then sessions+=(lste-teleop); fi
+if [[ "${LSTE_KERNEL:-${CFG_LSTE_KERNEL:-slim}}" != "slim" ]]; then sessions+=(lste-teleop); fi
 for session in "${sessions[@]}"; do
   if ! tmux has-session -t "=$session" 2>/dev/null; then
     echo "[error] Required tmux session was not created: $session" >&2
